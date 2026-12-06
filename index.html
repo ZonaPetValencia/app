@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#123c3a">
+  <meta name="description" content="Catálogo de productos para mascotas de ZonaPet Valencia.">
+  <title>ZonaPet Valencia | Catálogo</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+  <link rel="stylesheet" href="navigation.css">
+  <link rel="stylesheet" href="zonapet.css">
+</head>
+<body>
+  <a class="skip-link" href="#contenidoPrincipal">Saltar al contenido</a>
+  <header class="navbar site-navbar">
+    <div class="container site-navbar-inner">
+      <a class="brand" href="./" aria-label="ZonaPet Valencia, inicio">
+        <span class="brand-mark" aria-hidden="true">ZP</span>
+        <span><strong>ZonaPet</strong><small>VALENCIA</small></span>
+      </a>
+      <div class="navbar-actions">
+        <button id="btnAbrirMenu" class="menu-toggle" type="button" aria-expanded="false" aria-label="Abrir menú" title="Abrir menú" aria-controls="menuPrincipal">
+          <span class="menu-toggle-icon" aria-hidden="true"></span>
+        </button>
+      </div>
+      <nav id="menuPrincipal" class="app-menu" aria-label="Menú principal" hidden>
+        <a href="#catalogo">
+          <i class="bi bi-grid" aria-hidden="true"></i><span>Catálogo</span>
+        </a>
+        <div class="theme-setting">
+          <span class="theme-label-group"><i id="iconoTema" class="bi bi-moon" aria-hidden="true"></i><span id="etiquetaTema">Oscuro</span></span>
+          <button id="btnCambiarTema" type="button" role="switch" aria-label="Cambiar a modo claro" aria-checked="false">
+            <span class="theme-switch" aria-hidden="true"><span class="theme-switch-thumb"></span></span>
+          </button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <main id="contenidoPrincipal" class="container page-content" tabindex="-1">
+    <section class="intro" aria-labelledby="tituloPagina">
+      <div>
+        <p class="eyebrow">PARA LOS QUE MÁS QUIERES</p>
+        <h1 id="tituloPagina">Encuentra su próximo favorito</h1>
+        <p class="intro-copy">Explora productos, elige color y talla, y guarda tus selecciones en el carrito de este dispositivo.</p>
+      </div>
+      <div class="intro-paw" aria-hidden="true"><i class="bi bi-heart-fill"></i></div>
+    </section>
+
+    <div id="statusMessage" class="status-message" role="status" aria-live="polite" hidden></div>
+
+    <div class="shop-layout">
+      <section id="catalogo" class="catalog-section" aria-labelledby="tituloCatalogo">
+        <div class="catalog-toolbar">
+          <div>
+            <p class="eyebrow">ZONAPET VALENCIA</p>
+            <h2 id="tituloCatalogo">Catálogo</h2>
+          </div>
+          <label class="category-filter">
+            <span class="visually-hidden">Filtrar por categoría</span>
+            <select id="categoryFilter" aria-label="Filtrar por categoría">
+              <option value="">Todas las categorías</option>
+            </select>
+          </label>
+        </div>
+        <div class="catalog-search">
+          <i class="bi bi-search" aria-hidden="true"></i>
+          <label class="visually-hidden" for="searchInput">Buscar productos</label>
+          <input id="searchInput" type="search" placeholder="Buscar producto, SKU o categoría" autocomplete="off">
+          <button id="clearSearch" class="search-clear" type="button" aria-label="Limpiar búsqueda" hidden>
+            <i class="bi bi-x-circle-fill" aria-hidden="true"></i>
+          </button>
+        </div>
+        <p id="catalogSummary" class="catalog-summary" aria-live="polite"></p>
+        <div id="loadingState" class="loading-state" role="status" aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Cargando productos...</span>
+        </div>
+        <div id="productGrid" class="product-grid" aria-live="polite"></div>
+      </section>
+
+      <aside class="cart-panel" aria-labelledby="cartTitle">
+        <div class="cart-heading">
+          <div>
+            <p class="eyebrow">TUS SELECCIONES</p>
+            <h2 id="cartTitle">Carrito</h2>
+          </div>
+          <span id="cartCount" class="cart-count" aria-label="0 unidades">0</span>
+        </div>
+        <p id="cartEmpty" class="cart-empty"><i class="bi bi-basket2" aria-hidden="true"></i><span>Aún no agregas productos.</span></p>
+        <div id="cartItems" class="cart-items" aria-live="polite"></div>
+        <div class="cart-footer">
+          <div class="cart-total"><span>Total estimado</span><strong id="cartTotal">$0.00</strong></div>
+          <button id="clearCart" class="clear-cart" type="button" disabled>
+            <i class="bi bi-trash3" aria-hidden="true"></i> Vaciar carrito
+          </button>
+          <p class="cart-note">El carrito se guarda solo en este navegador. Por ahora no se envían ni registran pedidos.</p>
+        </div>
+      </aside>
+    </div>
+  </main>
+
+  <div id="toast" class="toast-message" role="status" aria-live="polite" aria-atomic="true"></div>
+  <footer class="site-footer">
+    <div class="container">ZonaPet Valencia <span aria-hidden="true">·</span> Catálogo de productos para mascotas</div>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
+  <script src="index-app.js"></script>
+  <script src="navigation.js"></script>
+</body>
+</html>
