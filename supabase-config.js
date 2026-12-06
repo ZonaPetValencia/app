@@ -122,7 +122,7 @@ window.ZONAPET_CONFIG = {
 
     async ajustarStock(varianteId, cambio, motivo) {
       const { data, error } = await db.rpc("ajustar_stock", {
-        p_variante_id: varianteId,
+        p_variante_id: String(varianteId),
         p_cambio: cambio,
         p_motivo: motivo
       });
