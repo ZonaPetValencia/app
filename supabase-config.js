@@ -124,6 +124,33 @@ window.ZONAPET_CONFIG = {
       return data;
     },
 
+    async actualizarValoresVariante(varianteId, cambios) {
+      const { data, error } = await db.rpc("actualizar_valores_variante", {
+        p_variante_id: String(varianteId),
+        p_cambios: cambios
+      });
+      if (error) throw new Error(`No se pudieron actualizar los valores: ${error.message}`);
+      return data;
+    },
+
+    async actualizarImagenProducto(imagenId, urlNueva) {
+      const { data, error } = await db.rpc("actualizar_imagen_producto", {
+        p_imagen_id: imagenId,
+        p_url_nueva: urlNueva
+      });
+      if (error) throw new Error(`No se pudo actualizar la imagen: ${error.message}`);
+      return data;
+    },
+
+    async actualizarEstadoProducto(productId, activo) {
+      const { data, error } = await db.rpc("actualizar_estado_producto", {
+        p_producto_id: productId,
+        p_activo: activo
+      });
+      if (error) throw new Error(`No se pudo cambiar el estado del producto: ${error.message}`);
+      return data;
+    },
+
     async subirImagenProducto(path, imageBlob) {
       const { error } = await db.storage.from("productos").upload(path, imageBlob, {
         cacheControl: "31536000",

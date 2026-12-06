@@ -32,6 +32,7 @@
     inventoryProductDetails: document.getElementById("inventoryProductDetails"),
     inventoryProductTitle: document.getElementById("inventoryProductTitle"),
     inventoryProductMetadata: document.getElementById("inventoryProductMetadata"),
+    inventoryProductStateButton: document.getElementById("inventoryProductStateButton"),
     inventoryProductImages: document.getElementById("inventoryProductImages"),
     inventoryRows: document.getElementById("inventoryRows"),
     inventoryMovementRows: document.getElementById("inventoryMovementRows"),
@@ -84,6 +85,7 @@
   let inventoryVisible = false;
   let productVariantSequence = 0;
   let selectedInventoryProductId = null;
+  let selectedInventoryProduct = null;
   let inventoryDetailRequest = 0;
 
   function readCart() {
@@ -156,6 +158,12 @@
         const principalOrder = Number(isTrue(b.es_principal)) - Number(isTrue(a.es_principal));
         return principalOrder || Number(a.orden || 0) - Number(b.orden || 0);
       });
+  }
+
+  function hasAvailableVariant(product) {
+      return getProductVariants(product).some(variant =>
+        isTrue(variant.activo) && Number.isFinite(Number(variant.stock)) && Number(variant.stock) > 0
+      );
   }
 
   function getImageUrl(product, variant) {
@@ -349,6 +357,7 @@
     const search = normalize(elements.searchInput.value.trim());
     const categoryId = elements.categoryFilter.value;
     return catalog.products.filter(product => {
+      if (!hasAvailableVariant(product)) return false;
       if (categoryId && String(product.categoria_id) !== categoryId) return false;
       if (!search) return true;
       const category = catalog.categories.find(item => String(item.id) === String(product.categoria_id));
@@ -649,7 +658,99 @@
       : formatPrice(value);
   }
 
-  function renderInventoryRows(variants) {
+  function renderInventoryPriceEditor(variant) {
+    const editor = element("div", "inventory-price-editor");
+    const fields = [];
+    const updateButton = element("button", "inventory-price-update", "Actualizar valores");
+    updateButton.type = "button";
+    updateButton.hidden = true;
+
+    inventoryMoneyFields.forEach(([field, label]) => {
+      const fieldLabel = element("label", "inventory-price-field");
+      const caption = element("span", "", label);
+      const input = element("input");
+      input.type = "number";
+      input.min = "0";
+      input.step = "0.01";
+      input.value = variant[field] === null || variant[field] === undefined ? "" : String(variant[field]);
+      input.dataset.field = field;
+      input.dataset.original = input.value;
+      input.setAttribute("aria-label", `${label} para el código ${variant.sku}`);
+      input.addEventListener("input", updateButtonState);
+      fieldLabel.append(caption, input);
+      editor.append(fieldLabel);
+      fields.push(input);
+    });
+
+    function getPendingChanges() {
+      const changes = {};
+      let dirty = false;
+      let valid = true;
+      fields.forEach(input => {
+        const original = input.dataset.original === "" ? null : Number(input.dataset.original);
+        const current = input.value.trim() === "" ? null : Number(input.value);
+        const changed = current === null ? original !== null : !Number.isFinite(current) || current !== original;
+        if (!changed) return;
+        dirty = true;
+        if (current === null || !Number.isFinite(current) || current < 0) {
+          valid = false;
+          return;
+        }
+        changes[input.dataset.field] = current;
+      });
+      return { changes, dirty, valid };
+    }
+
+    function updateButtonState() {
+      const pending = getPendingChanges();
+      updateButton.hidden = !pending.dirty;
+      updateButton.disabled = !pending.dirty || !pending.valid;
+    }
+
+    updateButton.addEventListener("click", async () => {
+      const pending = getPendingChanges();
+      if (!pending.dirty || !pending.valid) return;
+      const summary = Object.entries(pending.changes).map(([field, value]) => {
+        const label = inventoryMoneyFields.find(item => item[0] === field)[1];
+        return `${label}: ${formatInventoryMoney(variant[field])} → ${formatPrice(value)}`;
+      }).join("\n");
+      if (!window.confirm(`¿Confirmas actualizar los valores del código ${variant.sku}?\n\n${summary}`)) return;
+
+      updateButton.disabled = true;
+      showInventoryMessage(elements.inventoryStatus, "Guardando los valores del producto...", false);
+      let updatedVariant;
+      try {
+        updatedVariant = await window.ZonaPetDB.actualizarValoresVariante(variant.id, pending.changes);
+      } catch (error) {
+        console.error("Error al actualizar los valores de la variante:", error);
+        showInventoryMessage(elements.inventoryStatus, error.message, true);
+        updateButtonState();
+        return;
+      }
+
+      Object.assign(variant, updatedVariant);
+      fields.forEach(input => {
+        input.dataset.original = input.value;
+      });
+      updateButton.hidden = true;
+      try {
+        await Promise.all([loadCatalog(), loadInventory()]);
+        showInventoryMessage(elements.inventoryStatus, `Valores del código ${variant.sku} actualizados.`, false);
+      } catch (error) {
+        console.error("Los valores se guardaron, pero no se pudo actualizar la consulta:", error);
+        showInventoryMessage(
+          elements.inventoryStatus,
+          `Valores guardados. No se pudo actualizar toda la consulta: ${error.message}`,
+          true
+        );
+      }
+    });
+
+    editor.append(updateButton);
+    return editor;
+  }
+
+  function renderInventoryRows(variants, product) {
     elements.inventoryRows.replaceChildren();
 
     if (!variants.length) {
@@ -674,13 +775,9 @@
       const stock = Number(variant.stock);
       const stockCell = element("td", "inventory-stock", Number.isFinite(stock) ? String(stock) : "—");
       const pricesCell = element("td");
-      const prices = element("dl", "inventory-price-list");
-      inventoryMoneyFields.forEach(([field, label]) => {
-        prices.append(element("dt", "", label), element("dd", "", formatInventoryMoney(variant[field])));
-      });
-      pricesCell.append(prices);
+      pricesCell.append(renderInventoryPriceEditor(variant));
       const adjustCell = element("td");
-      if (isTrue(variant.activo)) {
+      if (isTrue(variant.activo) && isTrue(product.activo)) {
         const form = element("form", "inventory-adjustment");
         const operation = element("select");
         operation.setAttribute("aria-label", `Tipo de ajuste para el código ${variant.sku}`);
@@ -708,11 +805,14 @@
             return;
           }
 
+          const change = operation.value === "remove" ? -amount : amount;
+          const action = change < 0 ? `retirar ${amount}` : `agregar ${amount}`;
+          if (!window.confirm(`¿Confirmas ${action} unidad(es) del código ${variant.sku}?`)) return;
+
           submit.disabled = true;
           showInventoryMessage(elements.inventoryStatus, "", false);
           let newStock;
           try {
-            const change = operation.value === "remove" ? -amount : amount;
             newStock = await window.ZonaPetDB.ajustarStock(variant.id, change, reason.value);
           } catch (error) {
             console.error("Error al ajustar el inventario:", error);
@@ -749,7 +849,10 @@
         form.append(operation, quantity, reason, submit);
         adjustCell.append(form);
       } else {
-        adjustCell.append(element("span", "inventory-variant-inactive", "No se puede ajustar una variante inactiva."));
+        const message = isTrue(product.activo)
+          ? "No se puede ajustar una variante inactiva."
+          : "Producto inactivo; reactívalo para ajustar existencias.";
+        adjustCell.append(element("span", "inventory-variant-inactive", message));
       }
       row.append(codeCell, variantCell, stockCell, pricesCell, adjustCell);
       fragment.append(row);
@@ -776,12 +879,58 @@
         ? "—"
         : new Intl.DateTimeFormat("es-VE", { dateStyle: "short", timeStyle: "short" }).format(timestamp);
       const change = Number(movement.cantidad_cambio);
-      const changeText = Number.isFinite(change) && change > 0 ? `+${change}` : String(movement.cantidad_cambio);
+      const type = movement.tipo_movimiento || "ajuste_stock";
+      const actionLabels = {
+        ajuste_stock: "Ajuste de existencia",
+        existencia_inicial: "Existencia inicial",
+        actualizacion_valores: "Valores actualizados",
+        actualizacion_imagen: "Imagen reemplazada",
+        producto_desactivado: "Producto eliminado",
+        producto_reactivado: "Producto reactivado"
+      };
+      const action = element("td");
+      action.append(element("strong", "", actionLabels[type] || "Movimiento"));
+      if (type === "ajuste_stock" || type === "existencia_inicial") {
+        const changeText = Number.isFinite(change) && change > 0 ? `+${change}` : String(movement.cantidad_cambio);
+        action.append(element("span", "inventory-variant-details", `${changeText} · saldo ${movement.cantidad_nueva}`));
+      }
+      const detail = element("td");
+      detail.append(element("span", "", movement.motivo || "—"));
+      const movementDetails = movement.detalles || {};
+      if (type === "actualizacion_valores") {
+        Object.entries(movementDetails).forEach(([field, values]) => {
+          const label = inventoryMoneyFields.find(item => item[0] === field);
+          if (!label || !values) return;
+          detail.append(element(
+            "span",
+            "inventory-movement-detail",
+            `${label[1]}: ${formatInventoryMoney(values.anterior)} → ${formatInventoryMoney(values.nuevo)}`
+          ));
+        });
+      } else if (type === "actualizacion_imagen") {
+        detail.append(element(
+          "span",
+          "inventory-movement-detail",
+          `Imagen ${movementDetails.imagen_id || ""}${movementDetails.color ? ` · ${movementDetails.color}` : ""}`
+        ));
+        [
+          ["url_anterior", "Ver anterior"],
+          ["url_nueva", "Ver nueva"]
+        ].forEach(([field, label]) => {
+          const imageUrl = safeImageUrl(movementDetails[field]);
+          if (!imageUrl) return;
+          const link = element("a", "inventory-movement-link", label);
+          link.href = imageUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          detail.append(link);
+        });
+      }
       row.append(
         element("td", "", date),
         element("td", "", movement.sku || "—"),
-        element("td", "", `${changeText} (saldo: ${movement.cantidad_nueva})`),
-        element("td", "", movement.motivo || "—"),
+        action,
+        detail,
         element("td", "", movement.correo_administrador || "—")
       );
       fragment.append(row);
@@ -789,7 +938,56 @@
     elements.inventoryMovementRows.append(fragment);
   }
 
-  function renderInventoryProductImages(images) {
+  async function replaceInventoryProductImage(image, product, fileInput, button) {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    if (!window.confirm(`¿Confirmas reemplazar la imagen de ${image.color || product.nombre} con "${file.name}"?`)) {
+      fileInput.value = "";
+      return;
+    }
+
+    button.disabled = true;
+    button.textContent = "Actualizando...";
+    showInventoryMessage(elements.inventoryStatus, "Convirtiendo y subiendo la imagen nueva...", false);
+    let uploadedPath;
+    try {
+      const webp = await convertProductImageToWebp(file);
+      uploadedPath = `catalogo/${product.id}/${createProductImageId()}.webp`;
+      const imageUrl = await window.ZonaPetDB.subirImagenProducto(uploadedPath, webp);
+      await window.ZonaPetDB.actualizarImagenProducto(image.id, imageUrl);
+    } catch (error) {
+      console.error("Error al reemplazar la imagen del producto:", error);
+      let message = error.message;
+      if (uploadedPath) {
+        try {
+          await window.ZonaPetDB.eliminarImagenesProducto([uploadedPath]);
+        } catch (cleanupError) {
+          console.error("No se pudo limpiar la imagen temporal:", cleanupError);
+          message += ` No se pudo limpiar la imagen temporal: ${cleanupError.message}`;
+        }
+      }
+      showInventoryMessage(elements.inventoryStatus, message, true);
+      button.disabled = false;
+      button.textContent = "Actualizar imagen";
+      return;
+    }
+
+    try {
+      await Promise.all([loadCatalog(), loadInventory()]);
+      showInventoryMessage(elements.inventoryStatus, "Imagen actualizada y cambio registrado.", false);
+    } catch (error) {
+      console.error("La imagen se actualizó, pero no se pudo recargar la consulta:", error);
+      showInventoryMessage(
+        elements.inventoryStatus,
+        `Imagen actualizada y registrada. No se pudo recargar toda la consulta: ${error.message}`,
+        true
+      );
+      button.disabled = false;
+      button.textContent = "Actualizar imagen";
+    }
+  }
+
+  function renderInventoryProductImages(images, product) {
     elements.inventoryProductImages.replaceChildren();
     if (!images.length) {
       elements.inventoryProductImages.append(element("p", "inventory-empty-state", "Este producto no tiene imágenes asociadas."));
@@ -812,8 +1010,67 @@
         .filter(Boolean)
         .join(" · ");
       card.append(element("figcaption", "", description));
+      const replacement = element("label", "inventory-image-replacement");
+      const input = element("input");
+      const updateButton = element("button", "", "Actualizar imagen");
+      input.type = "file";
+      input.accept = "image/jpeg,image/png,image/webp";
+      input.setAttribute("aria-label", `Seleccionar reemplazo para la imagen ${description}`);
+      updateButton.type = "button";
+      updateButton.hidden = true;
+      input.addEventListener("change", () => {
+        updateButton.hidden = !input.files || input.files.length === 0;
+      });
+      updateButton.addEventListener("click", () => {
+        replaceInventoryProductImage(image, product, input, updateButton);
+      });
+      replacement.append(element("span", "", "Reemplazar imagen"), input, updateButton);
+      card.append(replacement);
       elements.inventoryProductImages.append(card);
     });
+  }
+
+  async function changeInventoryProductState() {
+    const product = selectedInventoryProduct;
+    if (!product) return;
+    const shouldActivate = !isTrue(product.activo);
+    const confirmation = shouldActivate
+      ? `¿Confirmas reactivar "${product.nombre}"? Se conservarán su publicación actual y el historial.`
+      : `¿Confirmas eliminar "${product.nombre}" del inventario visible?\n\nSe desactivará y dejará de aparecer en el catálogo. Sus variantes, imágenes y movimientos se conservarán; podrás reactivarlo después.`;
+    if (!window.confirm(confirmation)) return;
+
+    const button = elements.inventoryProductStateButton;
+    button.disabled = true;
+    showInventoryMessage(elements.inventoryStatus, shouldActivate ? "Reactivando producto..." : "Desactivando producto...", false);
+    try {
+      await window.ZonaPetDB.actualizarEstadoProducto(product.id, shouldActivate);
+    } catch (error) {
+      console.error("No se pudo actualizar el estado del producto:", error);
+      showInventoryMessage(elements.inventoryStatus, error.message, true);
+      button.disabled = false;
+      return;
+    }
+
+    product.activo = shouldActivate;
+    button.textContent = shouldActivate ? "Eliminar producto" : "Reactivar producto";
+    button.dataset.active = String(shouldActivate);
+    button.classList.toggle("is-reactivate", !shouldActivate);
+    try {
+      await Promise.all([loadCatalog(), loadInventory()]);
+      showInventoryMessage(
+        elements.inventoryStatus,
+        shouldActivate ? "Producto reactivado y cambio registrado." : "Producto desactivado y cambio registrado.",
+        false
+      );
+    } catch (error) {
+      console.error("El estado se actualizó, pero no se pudo recargar la consulta:", error);
+      showInventoryMessage(
+        elements.inventoryStatus,
+        `Estado actualizado y registrado. No se pudo recargar toda la consulta: ${error.message}`,
+        true
+      );
+      button.disabled = false;
+    }
   }
 
   function renderInventoryProductDetail(detail) {
@@ -825,12 +1082,20 @@
     const state = isTrue(product.activo) ? "Activo" : "Inactivo";
     const publication = isTrue(product.en_catalogo) ? "Publicado" : "No publicado";
 
+    selectedInventoryProduct = product;
     elements.inventoryProductTitle.textContent = product.nombre || "Producto";
     elements.inventoryProductMetadata.textContent =
       `ID: ${product.id} · Código: ${product.sku_base || variants[0] && variants[0].sku || "—"} · ${category} · ${state} · ${publication}`;
     elements.inventoryProductDetails.dataset.productId = String(product.id);
-    renderInventoryProductImages(images);
-    renderInventoryRows(variants);
+    elements.inventoryProductStateButton.textContent = isTrue(product.activo)
+      ? "Eliminar producto"
+      : "Reactivar producto";
+    elements.inventoryProductStateButton.classList.toggle("is-reactivate", !isTrue(product.activo));
+    elements.inventoryProductStateButton.dataset.productId = String(product.id);
+    elements.inventoryProductStateButton.dataset.active = String(isTrue(product.activo));
+    elements.inventoryProductStateButton.disabled = false;
+    renderInventoryProductImages(images, product);
+    renderInventoryRows(variants, product);
     renderInventoryMovements(movements);
     elements.inventoryNoProduct.hidden = true;
     elements.inventoryProductDetails.hidden = false;
@@ -1143,6 +1408,7 @@
     elements.inventorySignOut.hidden = true;
     elements.inventoryAccountEmail.textContent = "";
     selectedInventoryProductId = null;
+    selectedInventoryProduct = null;
     inventoryDetailRequest += 1;
     elements.inventoryProductDetails.hidden = true;
     elements.inventoryProductDetailLoading.hidden = true;
@@ -1246,6 +1512,7 @@
 
   elements.inventoryTabQuery.addEventListener("click", () => activateInventoryTab("query", false));
   elements.inventoryTabAdd.addEventListener("click", () => activateInventoryTab("add", false));
+  elements.inventoryProductStateButton.addEventListener("click", changeInventoryProductState);
   [elements.inventoryTabQuery, elements.inventoryTabAdd].forEach(tab => {
     tab.addEventListener("keydown", event => {
       if (event.key === "ArrowRight" || event.key === "ArrowLeft") {

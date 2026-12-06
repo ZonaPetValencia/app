@@ -42,6 +42,8 @@ create table if not exists public.movimientos_inventario (
   sku text not null,
   cantidad_cambio integer not null,
   cantidad_nueva numeric not null,
+  tipo_movimiento text not null default 'ajuste_stock',
+  detalles jsonb not null default '{}'::jsonb,
   motivo text not null,
   usuario_id uuid references auth.users(id) on delete set null,
   correo_administrador text,
@@ -53,6 +55,10 @@ alter table public.movimientos_inventario
 
 alter table public.movimientos_inventario
   add column if not exists producto_id bigint references public.productos(id) on delete set null;
+
+alter table public.movimientos_inventario
+  add column if not exists tipo_movimiento text not null default 'ajuste_stock',
+  add column if not exists detalles jsonb not null default '{}'::jsonb;
 
 update public.movimientos_inventario m
   set producto_id = v.producto_id
@@ -243,6 +249,8 @@ begin
     sku,
     cantidad_cambio,
     cantidad_nueva,
+    tipo_movimiento,
+    detalles,
     motivo,
     usuario_id,
     correo_administrador
@@ -253,6 +261,8 @@ begin
     v_variant.sku,
     p_cambio,
     v_stock_nuevo,
+    'ajuste_stock',
+    jsonb_build_object('cambio', p_cambio, 'existencia_anterior', v_stock_actual, 'existencia_nueva', v_stock_nuevo),
     v_motivo,
     auth.uid(),
     auth.jwt() ->> 'email'
@@ -264,6 +274,351 @@ $$;
 
 revoke all on function public.ajustar_stock(text, integer, text) from public, anon;
 grant execute on function public.ajustar_stock(text, integer, text) to authenticated;
+
+create or replace function public.actualizar_valores_variante(
+  p_variante_id text,
+  p_cambios jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_variant public.variantes_producto%rowtype;
+  v_producto_nombre text;
+  v_campo text;
+  v_actual numeric;
+  v_nuevo numeric;
+  v_detalles jsonb := '{}'::jsonb;
+  v_campos_permitidos text[] := array[
+    'costo_usd',
+    'envio_importacion_usd',
+    'precio_bcv_usd',
+    'precio_divisa_usd',
+    'precio_mayor_usd',
+    'comision_ml_usd',
+    'envio_ml_usd'
+  ];
+begin
+  if not public.es_administrador_inventario() then
+    raise exception 'Se requiere una cuenta administradora'
+      using errcode = '42501';
+  end if;
+
+  if p_variante_id is null or btrim(p_variante_id) = '' then
+    raise exception 'Indica una variante válida'
+      using errcode = '22023';
+  end if;
+  if jsonb_typeof(p_cambios) is distinct from 'object'
+     or jsonb_object_length(p_cambios) = 0 then
+    raise exception 'Indica al menos un valor para actualizar'
+      using errcode = '22023';
+  end if;
+
+  select *
+    into v_variant
+    from public.variantes_producto
+    where id::text = p_variante_id
+    for update;
+  if not found then
+    raise exception 'La variante no existe'
+      using errcode = '22023';
+  end if;
+
+  for v_campo in
+    select jsonb_object_keys(p_cambios)
+  loop
+    if not (v_campo = any(v_campos_permitidos)) then
+      raise exception 'El campo % no se puede actualizar desde este módulo', v_campo
+        using errcode = '22023';
+    end if;
+    if jsonb_typeof(p_cambios -> v_campo) is distinct from 'number' then
+      raise exception 'El campo % debe ser un importe numérico', v_campo
+        using errcode = '22023';
+    end if;
+
+    v_nuevo := (p_cambios ->> v_campo)::numeric;
+    if v_nuevo < 0 then
+      raise exception 'El campo % no puede ser negativo', v_campo
+        using errcode = '22023';
+    end if;
+
+    v_actual := case v_campo
+      when 'costo_usd' then v_variant.costo_usd
+      when 'envio_importacion_usd' then v_variant.envio_importacion_usd
+      when 'precio_bcv_usd' then v_variant.precio_bcv_usd
+      when 'precio_divisa_usd' then v_variant.precio_divisa_usd
+      when 'precio_mayor_usd' then v_variant.precio_mayor_usd
+      when 'comision_ml_usd' then v_variant.comision_ml_usd
+      when 'envio_ml_usd' then v_variant.envio_ml_usd
+    end;
+
+    if v_actual is distinct from v_nuevo then
+      v_detalles := v_detalles || jsonb_build_object(
+        v_campo,
+        jsonb_build_object('anterior', v_actual, 'nuevo', v_nuevo)
+      );
+    end if;
+  end loop;
+
+  if v_detalles = '{}'::jsonb then
+    raise exception 'No hay valores distintos para actualizar'
+      using errcode = '22023';
+  end if;
+
+  update public.variantes_producto
+    set costo_usd = case when p_cambios ? 'costo_usd' then (p_cambios ->> 'costo_usd')::numeric else costo_usd end,
+        envio_importacion_usd = case when p_cambios ? 'envio_importacion_usd' then (p_cambios ->> 'envio_importacion_usd')::numeric else envio_importacion_usd end,
+        precio_bcv_usd = case when p_cambios ? 'precio_bcv_usd' then (p_cambios ->> 'precio_bcv_usd')::numeric else precio_bcv_usd end,
+        precio_divisa_usd = case when p_cambios ? 'precio_divisa_usd' then (p_cambios ->> 'precio_divisa_usd')::numeric else precio_divisa_usd end,
+        precio_mayor_usd = case when p_cambios ? 'precio_mayor_usd' then (p_cambios ->> 'precio_mayor_usd')::numeric else precio_mayor_usd end,
+        comision_ml_usd = case when p_cambios ? 'comision_ml_usd' then (p_cambios ->> 'comision_ml_usd')::numeric else comision_ml_usd end,
+        envio_ml_usd = case when p_cambios ? 'envio_ml_usd' then (p_cambios ->> 'envio_ml_usd')::numeric else envio_ml_usd end
+    where id::text = p_variante_id
+    returning * into v_variant;
+
+  select p.nombre
+    into v_producto_nombre
+    from public.productos p
+    where p.id = v_variant.producto_id;
+
+  insert into public.movimientos_inventario (
+    producto_id,
+    variante_id,
+    producto_nombre,
+    sku,
+    cantidad_cambio,
+    cantidad_nueva,
+    tipo_movimiento,
+    detalles,
+    motivo,
+    usuario_id,
+    correo_administrador
+  ) values (
+    v_variant.producto_id,
+    v_variant.id::text,
+    coalesce(v_producto_nombre, 'Producto'),
+    v_variant.sku,
+    0,
+    coalesce(v_variant.stock, 0),
+    'actualizacion_valores',
+    v_detalles,
+    'Actualización de costos y precios',
+    auth.uid(),
+    auth.jwt() ->> 'email'
+  );
+
+  return to_jsonb(v_variant);
+end;
+$$;
+
+revoke all on function public.actualizar_valores_variante(text, jsonb) from public, anon, authenticated;
+grant execute on function public.actualizar_valores_variante(text, jsonb) to authenticated;
+
+create or replace function public.actualizar_imagen_producto(
+  p_imagen_id bigint,
+  p_url_nueva text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_image public.imagenes_producto%rowtype;
+  v_url_anterior text;
+  v_producto_nombre text;
+  v_variante_id text;
+  v_sku text;
+  v_stock numeric := 0;
+begin
+  if not public.es_administrador_inventario() then
+    raise exception 'Se requiere una cuenta administradora'
+      using errcode = '42501';
+  end if;
+  if p_imagen_id is null
+     or p_url_nueva is null
+     or length(btrim(p_url_nueva)) > 2048
+     or (
+       left(lower(btrim(p_url_nueva)), 8) <> 'https://'
+       and left(lower(btrim(p_url_nueva)), 7) <> 'http://'
+     ) then
+    raise exception 'La imagen o su URL no son válidas'
+      using errcode = '22023';
+  end if;
+
+  select *
+    into v_image
+    from public.imagenes_producto
+    where id = p_imagen_id
+    for update;
+  if not found then
+    raise exception 'La imagen no existe'
+      using errcode = '22023';
+  end if;
+  v_url_anterior := v_image.url_imagen;
+  if v_url_anterior = btrim(p_url_nueva) then
+    raise exception 'La imagen seleccionada no ha cambiado'
+      using errcode = '22023';
+  end if;
+
+  update public.imagenes_producto
+    set url_imagen = btrim(p_url_nueva)
+    where id = p_imagen_id
+    returning * into v_image;
+
+  select p.nombre
+    into v_producto_nombre
+    from public.productos p
+    where p.id = v_image.producto_id;
+
+  select v.id::text, v.sku, coalesce(v.stock, 0)
+    into v_variante_id, v_sku, v_stock
+    from public.variantes_producto v
+    where v.producto_id = v_image.producto_id
+      and v.color is not distinct from v_image.color
+    order by v.id
+    limit 1;
+  if v_variante_id is null then
+    select v.id::text, v.sku, coalesce(v.stock, 0)
+      into v_variante_id, v_sku, v_stock
+      from public.variantes_producto v
+      where v.producto_id = v_image.producto_id
+      order by v.id
+      limit 1;
+  end if;
+  if v_variante_id is null then
+    v_variante_id := 'imagen-' || p_imagen_id::text;
+    v_sku := 'IMAGEN';
+  end if;
+
+  insert into public.movimientos_inventario (
+    producto_id,
+    variante_id,
+    producto_nombre,
+    sku,
+    cantidad_cambio,
+    cantidad_nueva,
+    tipo_movimiento,
+    detalles,
+    motivo,
+    usuario_id,
+    correo_administrador
+  ) values (
+    v_image.producto_id,
+    v_variante_id,
+    coalesce(v_producto_nombre, 'Producto'),
+    coalesce(v_sku, 'IMAGEN'),
+    0,
+    coalesce(v_stock, 0),
+    'actualizacion_imagen',
+    jsonb_build_object(
+      'imagen_id', p_imagen_id,
+      'color', v_image.color,
+      'url_anterior', v_url_anterior,
+      'url_nueva', v_image.url_imagen
+    ),
+    'Imagen de producto reemplazada',
+    auth.uid(),
+    auth.jwt() ->> 'email'
+  );
+
+  return to_jsonb(v_image);
+end;
+$$;
+
+revoke all on function public.actualizar_imagen_producto(bigint, text) from public, anon, authenticated;
+grant execute on function public.actualizar_imagen_producto(bigint, text) to authenticated;
+
+create or replace function public.actualizar_estado_producto(
+  p_producto_id bigint,
+  p_activo boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_product public.productos%rowtype;
+  v_variant_id text;
+  v_sku text;
+  v_stock numeric := 0;
+  v_tipo text;
+begin
+  if not public.es_administrador_inventario() then
+    raise exception 'Se requiere una cuenta administradora'
+      using errcode = '42501';
+  end if;
+  if p_producto_id is null or p_activo is null then
+    raise exception 'Indica un estado de producto válido'
+      using errcode = '22023';
+  end if;
+
+  select *
+    into v_product
+    from public.productos
+    where id = p_producto_id
+    for update;
+  if not found then
+    raise exception 'El producto no existe'
+      using errcode = '22023';
+  end if;
+  if v_product.activo is not distinct from p_activo then
+    raise exception 'El producto ya tiene ese estado'
+      using errcode = '22023';
+  end if;
+
+  select v.id::text, v.sku, coalesce(v.stock, 0)
+    into v_variant_id, v_sku, v_stock
+    from public.variantes_producto v
+    where v.producto_id = p_producto_id
+    order by v.id
+    limit 1;
+  if v_variant_id is null then
+    v_variant_id := 'producto-' || p_producto_id::text;
+    v_sku := coalesce(v_product.sku_base, 'PRODUCTO');
+  end if;
+
+  update public.productos
+    set activo = p_activo
+    where id = p_producto_id
+    returning * into v_product;
+
+  v_tipo := case when p_activo then 'producto_reactivado' else 'producto_desactivado' end;
+  insert into public.movimientos_inventario (
+    producto_id,
+    variante_id,
+    producto_nombre,
+    sku,
+    cantidad_cambio,
+    cantidad_nueva,
+    tipo_movimiento,
+    detalles,
+    motivo,
+    usuario_id,
+    correo_administrador
+  ) values (
+    p_producto_id,
+    v_variant_id,
+    v_product.nombre,
+    coalesce(v_sku, 'PRODUCTO'),
+    0,
+    coalesce(v_stock, 0),
+    v_tipo,
+    jsonb_build_object('activo', jsonb_build_object('anterior', not p_activo, 'nuevo', p_activo)),
+    case when p_activo then 'Producto reactivado' else 'Producto desactivado' end,
+    auth.uid(),
+    auth.jwt() ->> 'email'
+  );
+
+  return to_jsonb(v_product);
+end;
+$$;
+
+revoke all on function public.actualizar_estado_producto(bigint, boolean) from public, anon, authenticated;
+grant execute on function public.actualizar_estado_producto(bigint, boolean) to authenticated;
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values ('productos', 'productos', true, 26214400, array['image/webp'])
@@ -505,6 +860,8 @@ begin
         sku,
         cantidad_cambio,
         cantidad_nueva,
+        tipo_movimiento,
+        detalles,
         motivo,
         usuario_id,
         correo_administrador
@@ -515,6 +872,8 @@ begin
         btrim(v_variante ->> 'sku'),
         v_stock,
         v_stock,
+        'existencia_inicial',
+        jsonb_build_object('existencia_inicial', v_stock),
         'Existencia inicial al crear el producto',
         auth.uid(),
         auth.jwt() ->> 'email'
