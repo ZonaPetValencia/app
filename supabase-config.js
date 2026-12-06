@@ -48,6 +48,86 @@ window.ZONAPET_CONFIG = {
       });
 
       return datos;
+    },
+
+    async obtenerSesion() {
+      const { data, error } = await db.auth.getSession();
+      if (error) throw new Error(`No se pudo verificar la sesión: ${error.message}`);
+      return data.session;
+    },
+
+    async iniciarSesion(email, password) {
+      const { data, error } = await db.auth.signInWithPassword({ email, password });
+      if (error) throw new Error(`No se pudo iniciar sesión: ${error.message}`);
+      return data.user;
+    },
+
+    async cerrarSesion() {
+      const { error } = await db.auth.signOut();
+      if (error) throw new Error(`No se pudo cerrar la sesión: ${error.message}`);
+    },
+
+    onAuthStateChange(callback) {
+      return db.auth.onAuthStateChange(callback);
+    },
+
+    async obtenerAdministrador() {
+      const { data: userData, error: userError } = await db.auth.getUser();
+      if (userError) throw new Error(`No se pudo verificar la cuenta: ${userError.message}`);
+      if (!userData.user) return null;
+
+      const { data, error } = await db
+        .from("administradores")
+        .select("usuario_id")
+        .eq("usuario_id", userData.user.id)
+        .maybeSingle();
+      if (error) throw new Error(`No se pudo validar el acceso administrativo: ${error.message}`);
+      return data ? userData.user : null;
+    },
+
+    async obtenerInventario() {
+      const consultas = [
+        {
+          nombre: "variantes_producto",
+          consulta: db.from("variantes_producto")
+            .select("id,producto_id,sku,color,talla,stock")
+            .eq("activo", true)
+            .order("sku")
+        },
+        {
+          nombre: "productos",
+          consulta: db.from("productos").select("id,nombre")
+        }
+      ];
+      const resultados = await Promise.all(consultas.map(({ consulta }) => consulta));
+      const datos = {};
+      resultados.forEach((resultado, indice) => {
+        if (resultado.error) {
+          throw new Error(`No se pudo leer ${consultas[indice].nombre} del inventario: ${resultado.error.message}`);
+        }
+        datos[consultas[indice].nombre] = resultado.data || [];
+      });
+      return datos;
+    },
+
+    async obtenerMovimientosInventario() {
+      const { data, error } = await db
+        .from("movimientos_inventario")
+        .select("producto_nombre,sku,cantidad_cambio,cantidad_nueva,motivo,correo_administrador,created_at")
+        .order("created_at", { ascending: false })
+        .limit(50);
+      if (error) throw new Error(`No se pudieron leer los movimientos: ${error.message}`);
+      return data || [];
+    },
+
+    async ajustarStock(varianteId, cambio, motivo) {
+      const { data, error } = await db.rpc("ajustar_stock", {
+        p_variante_id: varianteId,
+        p_cambio: cambio,
+        p_motivo: motivo
+      });
+      if (error) throw new Error(`No se pudo actualizar el inventario: ${error.message}`);
+      return data;
     }
   };
 })();
