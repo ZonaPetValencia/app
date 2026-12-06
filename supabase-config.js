@@ -102,6 +102,10 @@ window.ZONAPET_CONFIG = {
         {
           nombre: "categorias",
           consulta: db.from("categorias").select("id,nombre,activo").order("nombre")
+        },
+        {
+          nombre: "resumen",
+          consulta: db.rpc("obtener_resumen_inventario")
         }
       ];
       const resultados = await Promise.all(consultas.map(({ consulta }) => consulta));
@@ -110,7 +114,14 @@ window.ZONAPET_CONFIG = {
         if (resultado.error) {
           throw new Error(`No se pudo leer ${consultas[indice].nombre} del inventario: ${resultado.error.message}`);
         }
-        datos[consultas[indice].nombre] = resultado.data || [];
+        if (consultas[indice].nombre === "resumen") {
+          if (!resultado.data || !Array.isArray(resultado.data.productos) || !Array.isArray(resultado.data.categorias)) {
+            throw new Error("Supabase devolvió un resumen de inventario incompleto.");
+          }
+          datos.resumen = resultado.data;
+        } else {
+          datos[consultas[indice].nombre] = resultado.data || [];
+        }
       });
       return datos;
     },

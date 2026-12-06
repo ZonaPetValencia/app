@@ -78,8 +78,35 @@
         </div>
         <section id="inventoryQueryPanel" class="inventory-tab-panel" role="tabpanel" aria-labelledby="inventoryTabQuery" tabindex="0">
           <div id="inventoryStatus" class="status-message" role="status" aria-live="polite" hidden></div>
-          <label class="inventory-search-label" for="inventoryProductSearch">Buscar producto por nombre, código, categoría, color o talla</label>
-          <input id="inventoryProductSearch" class="inventory-product-search" type="search" autocomplete="off" placeholder="Escribe para buscar productos">
+          <section class="inventory-summary" aria-labelledby="inventorySummaryTitle">
+            <h3 id="inventorySummaryTitle">Resumen del inventario</h3>
+            <p class="inventory-summary-help">Las unidades físicas y sus valores incluyen productos y variantes activas o inactivas. Disponible significa producto y variante activos con existencia mayor que cero. Los valores estimados se calculan con costo, venta BCV y venta al mayor configurados.</p>
+            <div id="inventorySummaryCards" class="inventory-summary-cards"></div>
+            <div class="inventory-table-wrap">
+              <table class="inventory-table inventory-summary-table">
+                <thead>
+                  <tr><th>Categoría</th><th>Productos</th><th>Unidades físicas</th><th>Disponibles</th><th>Inversión (costo)</th><th>Venta potencial (BCV)</th><th>Venta potencial (mayor)</th></tr>
+                </thead>
+                <tbody id="inventoryCategorySummaryRows"></tbody>
+              </table>
+            </div>
+            <p id="inventoryValuationNote" class="inventory-summary-help"></p>
+          </section>
+          <div class="inventory-search-controls">
+            <div>
+              <label class="inventory-search-label" for="inventoryProductSearch">Buscar producto por nombre, código, categoría, color o talla</label>
+              <input id="inventoryProductSearch" class="inventory-product-search" type="search" autocomplete="off" placeholder="Escribe para buscar productos">
+            </div>
+            <label class="inventory-availability-label" for="inventoryAvailabilityFilter">
+              Disponibilidad
+              <select id="inventoryAvailabilityFilter" class="inventory-availability-filter">
+                <option value="all">Mostrar todo el inventario</option>
+                <option value="available">Disponible</option>
+                <option value="unavailable">No disponible</option>
+              </select>
+            </label>
+          </div>
+          <p id="inventoryProductResultCount" class="inventory-search-count" aria-live="polite"></p>
           <div id="inventoryProductResults" class="inventory-product-results" role="list" aria-label="Productos encontrados"></div>
           <div id="inventoryLoading" class="loading-state" role="status" aria-live="polite" hidden>
             <span class="spinner" aria-hidden="true"></span>

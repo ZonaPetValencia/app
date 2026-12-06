@@ -26,7 +26,12 @@
     inventoryAddPanel: document.getElementById("inventoryAddPanel"),
     inventoryLoading: document.getElementById("inventoryLoading"),
     inventoryProductSearch: document.getElementById("inventoryProductSearch"),
+    inventoryAvailabilityFilter: document.getElementById("inventoryAvailabilityFilter"),
+    inventoryProductResultCount: document.getElementById("inventoryProductResultCount"),
     inventoryProductResults: document.getElementById("inventoryProductResults"),
+    inventorySummaryCards: document.getElementById("inventorySummaryCards"),
+    inventoryCategorySummaryRows: document.getElementById("inventoryCategorySummaryRows"),
+    inventoryValuationNote: document.getElementById("inventoryValuationNote"),
     inventoryProductDetailLoading: document.getElementById("inventoryProductDetailLoading"),
     inventoryNoProduct: document.getElementById("inventoryNoProduct"),
     inventoryProductDetails: document.getElementById("inventoryProductDetails"),
@@ -76,7 +81,7 @@
     ["envio_ml_usd", "Envío ML"]
   ];
   let catalog = { categories: [], products: [], variants: [], images: [] };
-  let inventoryData = { categorias: [], productos: [], variantes_producto: [] };
+  let inventoryData = { categorias: [], productos: [], variantes_producto: [], resumen: null };
   let productsById = new Map();
   let variantsBySku = new Map();
   let selectedVariants = new Map();
@@ -658,6 +663,67 @@
       : formatPrice(value);
   }
 
+  function formatInventoryQuantity(value) {
+    const quantity = Number(value);
+    return Number.isFinite(quantity)
+      ? new Intl.NumberFormat("es-VE", { maximumFractionDigits: 2 }).format(quantity)
+      : "0";
+  }
+
+  function renderInventorySummary(summary) {
+    const totals = summary && summary.totales ? summary.totales : {};
+    const cards = [
+      ["Productos en inventario", totals.productos, "count"],
+      ["Productos disponibles", totals.productos_disponibles, "count"],
+      ["Productos no disponibles", totals.productos_no_disponibles, "count"],
+      ["Unidades físicas", totals.unidades_fisicas, "count"],
+      ["Unidades disponibles", totals.unidades_disponibles, "count"],
+      ["Inversión a costo", totals.valor_costo, "money"],
+      ["Venta potencial BCV", totals.valor_venta, "money"],
+      ["Venta potencial al mayor", totals.valor_mayor, "money"]
+    ];
+    elements.inventorySummaryCards.replaceChildren();
+    cards.forEach(([label, value, type]) => {
+      const card = element("div", "inventory-summary-card");
+      card.append(
+        element("span", "inventory-summary-card-label", label),
+        element("strong", "inventory-summary-card-value", type === "money" ? formatInventoryMoney(value || 0) : formatInventoryQuantity(value))
+      );
+      elements.inventorySummaryCards.append(card);
+    });
+
+    elements.inventoryCategorySummaryRows.replaceChildren();
+    const categories = summary && Array.isArray(summary.categorias) ? summary.categorias : [];
+    if (!categories.length) {
+      const row = element("tr");
+      row.append(element("td", "inventory-empty", "No hay categorías con productos registrados."));
+      row.firstElementChild.colSpan = 7;
+      elements.inventoryCategorySummaryRows.append(row);
+    } else {
+      const fragment = document.createDocumentFragment();
+      categories.forEach(category => {
+        const row = element("tr");
+        [
+          category.categoria_nombre || "Sin categoría",
+          formatInventoryQuantity(category.productos),
+          formatInventoryQuantity(category.unidades_fisicas),
+          formatInventoryQuantity(category.unidades_disponibles),
+          formatInventoryMoney(category.valor_costo || 0),
+          formatInventoryMoney(category.valor_venta || 0),
+          formatInventoryMoney(category.valor_mayor || 0)
+        ].forEach(value => row.append(element("td", "", value)));
+        fragment.append(row);
+      });
+      elements.inventoryCategorySummaryRows.append(fragment);
+    }
+
+    const missingCost = formatInventoryQuantity(totals.unidades_sin_costo);
+    const missingRetail = formatInventoryQuantity(totals.unidades_sin_venta);
+    const missingWholesale = formatInventoryQuantity(totals.unidades_sin_mayor);
+    elements.inventoryValuationNote.textContent =
+      `Valorización basada en existencias físicas. Si falta un precio, esas unidades se contabilizan como $0 en ese valor estimado: sin costo ${missingCost}; sin venta BCV ${missingRetail}; sin precio al mayor ${missingWholesale}. La disponibilidad considera productos y variantes activos; no depende de su publicación en el catálogo.`;
+  }
+
   function renderInventoryPriceEditor(variant) {
     const editor = element("div", "inventory-price-editor");
     const fields = [];
@@ -1104,52 +1170,100 @@
   function renderInventoryProductResults() {
     const query = normalize(elements.inventoryProductSearch.value.trim());
     elements.inventoryProductResults.replaceChildren();
-    if (!query) return;
-
+    if (
+      !selectedInventoryProductId &&
+      elements.inventoryNoProduct.textContent === "El producto seleccionado no coincide con los filtros actuales."
+    ) {
+      elements.inventoryNoProduct.textContent = "Busca un producto y selecciónalo para consultar su información.";
+      elements.inventoryNoProduct.hidden = false;
+    }
     const categoriesById = new Map(inventoryData.categorias.map(category => [String(category.id), category]));
+    const statsByProduct = new Map(
+      (inventoryData.resumen && Array.isArray(inventoryData.resumen.productos)
+        ? inventoryData.resumen.productos
+        : []
+      ).map(item => [String(item.producto_id), item])
+    );
     const variantsByProduct = new Map();
     inventoryData.variantes_producto.forEach(variant => {
       const productId = String(variant.producto_id);
       if (!variantsByProduct.has(productId)) variantsByProduct.set(productId, []);
       variantsByProduct.get(productId).push(variant);
     });
+    const availabilityFilter = elements.inventoryAvailabilityFilter.value;
     const matches = inventoryData.productos.filter(product => {
       const category = categoriesById.get(String(product.categoria_id));
       const variants = variantsByProduct.get(String(product.id)) || [];
+      const stats = statsByProduct.get(String(product.id));
+      const availableUnits = Number(stats && stats.unidades_disponibles || 0);
+      if (availabilityFilter === "available" && availableUnits <= 0) return false;
+      if (availabilityFilter === "unavailable" && availableUnits > 0) return false;
       const searchable = normalize([
         product.nombre,
         product.sku_base,
         category && category.nombre,
         ...variants.map(variant => `${variant.sku} ${variant.color} ${variant.talla}`)
       ].join(" "));
-      return searchable.includes(query);
+      return !query || searchable.includes(query);
     });
 
+    if (selectedInventoryProductId && !matches.some(product => String(product.id) === selectedInventoryProductId)) {
+      selectedInventoryProductId = null;
+      selectedInventoryProduct = null;
+      inventoryDetailRequest += 1;
+      elements.inventoryProductDetails.hidden = true;
+      elements.inventoryNoProduct.textContent = "El producto seleccionado no coincide con los filtros actuales.";
+      elements.inventoryNoProduct.hidden = false;
+    }
+
+    elements.inventoryProductResultCount.textContent =
+      `${formatInventoryQuantity(matches.length)} ${matches.length === 1 ? "producto" : "productos"} en los resultados`;
     if (!matches.length) {
-      elements.inventoryProductResults.append(element("p", "inventory-empty-state", "No se encontraron productos."));
+      elements.inventoryProductResults.append(
+        element("p", "inventory-empty-state", query || availabilityFilter !== "all"
+          ? "No se encontraron productos con estos filtros."
+          : "No hay productos registrados en el inventario.")
+      );
       return;
     }
 
-    const limit = 30;
-    matches.slice(0, limit).forEach(product => {
+    matches.sort((a, b) => String(a.nombre || "").localeCompare(String(b.nombre || ""), "es"));
+    matches.forEach(product => {
       const category = categoriesById.get(String(product.categoria_id));
       const variants = variantsByProduct.get(String(product.id)) || [];
-      const button = element(
-        "button",
-        "inventory-product-result",
-        `${product.nombre} · ${product.sku_base || variants[0] && variants[0].sku || "Sin código"} · ${category ? category.nombre : "Sin categoría"} · ${variants.length} ${variants.length === 1 ? "variante" : "variantes"}`
-      );
+      const stats = statsByProduct.get(String(product.id)) || {};
+      const availableUnits = Number(stats.unidades_disponibles || 0);
+      const button = element("button", "inventory-product-result");
       button.type = "button";
       button.setAttribute("role", "listitem");
       button.setAttribute("aria-pressed", String(String(product.id) === selectedInventoryProductId));
+      const heading = element("span", "inventory-result-heading");
+      const titleRow = element("span", "inventory-result-title-row");
+      titleRow.append(
+        element("strong", "inventory-result-name", product.nombre || "Producto sin nombre"),
+        element(
+          "span",
+          availableUnits > 0 ? "inventory-availability-badge is-available" : "inventory-availability-badge",
+          availableUnits > 0 ? "Disponible" : "No disponible"
+        )
+      );
+      heading.append(titleRow);
+      const meta = element(
+        "span",
+        "inventory-result-meta",
+        `${product.sku_base || variants[0] && variants[0].sku || "Sin código"} · ${category ? category.nombre : "Sin categoría"} · ${variants.length} ${variants.length === 1 ? "variante" : "variantes"}${isTrue(product.activo) ? "" : " · Producto inactivo"}`
+      );
+      const metrics = element(
+        "span",
+        "inventory-result-metrics",
+        `Disponible: ${formatInventoryQuantity(stats.unidades_disponibles)} · Existencia física: ${formatInventoryQuantity(stats.unidades_fisicas)} · Costo: ${formatInventoryMoney(stats.valor_costo || 0)} · Venta BCV: ${formatInventoryMoney(stats.valor_venta || 0)} · Mayor: ${formatInventoryMoney(stats.valor_mayor || 0)}`
+      );
+      heading.append(meta);
+      button.append(heading, metrics);
+      button.setAttribute("aria-label", `${product.nombre || "Producto"}, ${availableUnits > 0 ? "disponible" : "no disponible"}`);
       button.addEventListener("click", () => selectInventoryProduct(product.id));
       elements.inventoryProductResults.append(button);
     });
-    if (matches.length > limit) {
-      elements.inventoryProductResults.append(
-        element("p", "inventory-search-count", `Mostrando ${limit} de ${matches.length}. Escribe más para afinar la búsqueda.`)
-      );
-    }
   }
 
   async function selectInventoryProduct(productId) {
@@ -1371,6 +1485,7 @@
     try {
       const inventory = await window.ZonaPetDB.obtenerInventario();
       inventoryData = inventory;
+      renderInventorySummary(inventory.resumen);
       renderProductCategories(inventory.categorias);
       renderInventoryProductResults();
       if (
@@ -1414,7 +1529,7 @@
     elements.inventoryProductDetailLoading.hidden = true;
     elements.inventoryProductResults.replaceChildren();
     elements.inventoryProductSearch.value = "";
-    inventoryData = { categorias: [], productos: [], variantes_producto: [] };
+    inventoryData = { categorias: [], productos: [], variantes_producto: [], resumen: null };
     activateInventoryTab("query", false);
   }
 
@@ -1522,6 +1637,7 @@
     });
   });
   elements.inventoryProductSearch.addEventListener("input", renderInventoryProductResults);
+  elements.inventoryAvailabilityFilter.addEventListener("change", renderInventoryProductResults);
 
   if (window.ZonaPetDB) {
     window.ZonaPetDB.onAuthStateChange((_event, session) => {

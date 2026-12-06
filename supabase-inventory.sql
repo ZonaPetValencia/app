@@ -998,6 +998,103 @@ $$;
 revoke all on function public.obtener_detalle_producto_inventario(bigint) from public, anon, authenticated;
 grant execute on function public.obtener_detalle_producto_inventario(bigint) to authenticated;
 
+create or replace function public.obtener_resumen_inventario()
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_resumen jsonb;
+begin
+  if not public.es_administrador_inventario() then
+    raise exception 'Se requiere una cuenta administradora'
+      using errcode = '42501';
+  end if;
+
+  with product_stats as (
+    select
+      p.id as producto_id,
+      p.nombre as producto_nombre,
+      p.sku_base,
+      p.categoria_id,
+      coalesce(c.nombre, 'Sin categoría') as categoria_nombre,
+      coalesce(p.activo, false) as producto_activo,
+      coalesce(p.en_catalogo, false) as en_catalogo,
+      count(v.id) as variantes,
+      coalesce(sum(greatest(coalesce(v.stock, 0), 0)), 0) as unidades_fisicas,
+      coalesce(sum(
+        case
+          when coalesce(p.activo, false) and coalesce(v.activo, false)
+            then greatest(coalesce(v.stock, 0), 0)
+          else 0
+        end
+      ), 0) as unidades_disponibles,
+      coalesce(sum(greatest(coalesce(v.stock, 0), 0) * coalesce(v.costo_usd, 0)), 0) as valor_costo,
+      coalesce(sum(greatest(coalesce(v.stock, 0), 0) * coalesce(v.precio_bcv_usd, 0)), 0) as valor_venta,
+      coalesce(sum(greatest(coalesce(v.stock, 0), 0) * coalesce(v.precio_mayor_usd, 0)), 0) as valor_mayor,
+      coalesce(sum(
+        case when coalesce(v.stock, 0) > 0 and v.costo_usd is null then v.stock else 0 end
+      ), 0) as unidades_sin_costo,
+      coalesce(sum(
+        case when coalesce(v.stock, 0) > 0 and v.precio_bcv_usd is null then v.stock else 0 end
+      ), 0) as unidades_sin_venta,
+      coalesce(sum(
+        case when coalesce(v.stock, 0) > 0 and v.precio_mayor_usd is null then v.stock else 0 end
+      ), 0) as unidades_sin_mayor
+    from public.productos p
+    left join public.categorias c on c.id = p.categoria_id
+    left join public.variantes_producto v on v.producto_id = p.id
+    group by p.id, p.nombre, p.sku_base, p.categoria_id, p.activo, p.en_catalogo, c.nombre
+  ),
+  category_stats as (
+    select
+      categoria_id,
+      categoria_nombre,
+      count(*) as productos,
+      coalesce(sum(unidades_fisicas), 0) as unidades_fisicas,
+      coalesce(sum(unidades_disponibles), 0) as unidades_disponibles,
+      coalesce(sum(valor_costo), 0) as valor_costo,
+      coalesce(sum(valor_venta), 0) as valor_venta,
+      coalesce(sum(valor_mayor), 0) as valor_mayor
+    from product_stats
+    group by categoria_id, categoria_nombre
+  )
+  select jsonb_build_object(
+    'totales', (
+      select jsonb_build_object(
+        'productos', count(*),
+        'productos_disponibles', count(*) filter (where unidades_disponibles > 0),
+        'productos_no_disponibles', count(*) filter (where unidades_disponibles <= 0),
+        'unidades_fisicas', coalesce(sum(unidades_fisicas), 0),
+        'unidades_disponibles', coalesce(sum(unidades_disponibles), 0),
+        'valor_costo', coalesce(sum(valor_costo), 0),
+        'valor_venta', coalesce(sum(valor_venta), 0),
+        'valor_mayor', coalesce(sum(valor_mayor), 0),
+        'unidades_sin_costo', coalesce(sum(unidades_sin_costo), 0),
+        'unidades_sin_venta', coalesce(sum(unidades_sin_venta), 0),
+        'unidades_sin_mayor', coalesce(sum(unidades_sin_mayor), 0)
+      )
+      from product_stats
+    ),
+    'categorias', coalesce((
+      select jsonb_agg(to_jsonb(category_stats) order by categoria_nombre)
+      from category_stats
+    ), '[]'::jsonb),
+    'productos', coalesce((
+      select jsonb_agg(to_jsonb(product_stats) order by producto_nombre, producto_id)
+      from product_stats
+    ), '[]'::jsonb)
+  )
+    into v_resumen;
+
+  return v_resumen;
+end;
+$$;
+
+revoke all on function public.obtener_resumen_inventario() from public, anon, authenticated;
+grant execute on function public.obtener_resumen_inventario() to authenticated;
+
 -- La cuenta debe existir en Supabase Dashboard > Authentication > Users.
 insert into public.administradores (usuario_id)
 values ('3c6f4193-34f5-4bcd-b783-4f724e59b1ac'::uuid)
