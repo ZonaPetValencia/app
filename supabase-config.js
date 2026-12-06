@@ -90,17 +90,18 @@ window.ZONAPET_CONFIG = {
         {
           nombre: "variantes_producto",
           consulta: db.from("variantes_producto")
-            .select("id,producto_id,sku,color,talla,stock")
-            .eq("activo", true)
+            .select("id,producto_id,sku,color,talla,stock,activo")
             .order("sku")
         },
         {
           nombre: "productos",
-          consulta: db.from("productos").select("id,nombre")
+          consulta: db.from("productos")
+            .select("id,sku_base,categoria_id,nombre,en_catalogo,activo")
+            .order("nombre")
         },
         {
           nombre: "categorias",
-          consulta: db.from("categorias").select("id,nombre").eq("activo", true).order("nombre")
+          consulta: db.from("categorias").select("id,nombre,activo").order("nombre")
         }
       ];
       const resultados = await Promise.all(consultas.map(({ consulta }) => consulta));
@@ -112,6 +113,15 @@ window.ZONAPET_CONFIG = {
         datos[consultas[indice].nombre] = resultado.data || [];
       });
       return datos;
+    },
+
+    async obtenerDetalleProducto(productId) {
+      const { data, error } = await db.rpc("obtener_detalle_producto_inventario", {
+        p_producto_id: productId
+      });
+      if (error) throw new Error(`No se pudo consultar el producto: ${error.message}`);
+      if (!data || !data.producto) throw new Error("Supabase devolvió un detalle de producto incompleto.");
+      return data;
     },
 
     async subirImagenProducto(path, imageBlob) {
@@ -138,16 +148,6 @@ window.ZONAPET_CONFIG = {
       });
       if (error) throw new Error(`No se pudo crear el producto: ${error.message}`);
       return data;
-    },
-
-    async obtenerMovimientosInventario() {
-      const { data, error } = await db
-        .from("movimientos_inventario")
-        .select("producto_nombre,sku,cantidad_cambio,cantidad_nueva,motivo,correo_administrador,created_at")
-        .order("created_at", { ascending: false })
-        .limit(50);
-      if (error) throw new Error(`No se pudieron leer los movimientos: ${error.message}`);
-      return data || [];
     },
 
     async ajustarStock(varianteId, cambio, motivo) {

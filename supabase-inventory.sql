@@ -36,6 +36,7 @@ grant execute on function public.es_administrador_inventario() to authenticated;
 
 create table if not exists public.movimientos_inventario (
   id bigint generated always as identity primary key,
+  producto_id bigint references public.productos(id) on delete set null,
   variante_id text not null,
   producto_nombre text not null,
   sku text not null,
@@ -50,8 +51,19 @@ create table if not exists public.movimientos_inventario (
 alter table public.movimientos_inventario
   alter column variante_id type text using variante_id::text;
 
+alter table public.movimientos_inventario
+  add column if not exists producto_id bigint references public.productos(id) on delete set null;
+
+update public.movimientos_inventario m
+  set producto_id = v.producto_id
+  from public.variantes_producto v
+  where m.producto_id is null
+    and m.variante_id = v.id::text;
+
 create index if not exists movimientos_inventario_created_at_idx
   on public.movimientos_inventario (created_at desc);
+create index if not exists movimientos_inventario_producto_created_at_idx
+  on public.movimientos_inventario (producto_id, created_at desc);
 
 alter table public.movimientos_inventario enable row level security;
 revoke all on table public.movimientos_inventario from public, anon, authenticated;
@@ -91,6 +103,13 @@ create policy "authenticated_can_read_catalog_categories"
   for select
   to authenticated
   using (activo = true);
+
+drop policy if exists "admins_can_read_inventory_categories" on public.categorias;
+create policy "admins_can_read_inventory_categories"
+  on public.categorias
+  for select
+  to authenticated
+  using (public.es_administrador_inventario());
 
 drop policy if exists "authenticated_can_read_catalog_products" on public.productos;
 create policy "authenticated_can_read_catalog_products"
@@ -218,6 +237,7 @@ begin
     where id::text = p_variante_id;
 
   insert into public.movimientos_inventario (
+    producto_id,
     variante_id,
     producto_nombre,
     sku,
@@ -227,6 +247,7 @@ begin
     usuario_id,
     correo_administrador
   ) values (
+    v_variant.producto_id,
     v_variant.id::text,
     v_producto_nombre,
     v_variant.sku,
@@ -297,6 +318,7 @@ declare
   v_categoria_id bigint;
   v_variante jsonb;
   v_imagen jsonb;
+  v_variante_id text;
   v_campo text;
   v_monto numeric;
   v_stock integer;
@@ -472,7 +494,32 @@ begin
       0,
       0,
       true
-    );
+    )
+    returning id::text into v_variante_id;
+
+    if v_stock > 0 then
+      insert into public.movimientos_inventario (
+        producto_id,
+        variante_id,
+        producto_nombre,
+        sku,
+        cantidad_cambio,
+        cantidad_nueva,
+        motivo,
+        usuario_id,
+        correo_administrador
+      ) values (
+        v_producto_id,
+        v_variante_id,
+        v_nombre,
+        btrim(v_variante ->> 'sku'),
+        v_stock,
+        v_stock,
+        'Existencia inicial al crear el producto',
+        auth.uid(),
+        auth.jwt() ->> 'email'
+      );
+    end if;
   end loop;
 
   if exists (
@@ -530,6 +577,67 @@ $$;
 
 revoke all on function public.crear_producto_con_variantes(jsonb, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function public.crear_producto_con_variantes(jsonb, jsonb, jsonb) to authenticated;
+
+create or replace function public.obtener_detalle_producto_inventario(
+  p_producto_id bigint
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_detalle jsonb;
+begin
+  if not public.es_administrador_inventario() then
+    raise exception 'Se requiere una cuenta administradora'
+      using errcode = '42501';
+  end if;
+
+  if p_producto_id is null then
+    raise exception 'Indica un producto válido'
+      using errcode = '22023';
+  end if;
+
+  select jsonb_build_object(
+    'producto', to_jsonb(p) || jsonb_build_object('categoria_nombre', c.nombre),
+    'variantes', coalesce((
+      select jsonb_agg(to_jsonb(v) order by v.sku)
+      from public.variantes_producto v
+      where v.producto_id = p.id
+    ), '[]'::jsonb),
+    'imagenes', coalesce((
+      select jsonb_agg(to_jsonb(i) order by i.orden, i.id)
+      from public.imagenes_producto i
+      where i.producto_id = p.id
+    ), '[]'::jsonb),
+    'movimientos', coalesce((
+      select jsonb_agg(to_jsonb(recent_moves) order by recent_moves.created_at desc)
+      from (
+        select m.*
+        from public.movimientos_inventario m
+        where m.producto_id = p.id
+        order by m.created_at desc
+        limit 100
+      ) recent_moves
+    ), '[]'::jsonb)
+  )
+    into v_detalle
+    from public.productos p
+    left join public.categorias c on c.id = p.categoria_id
+    where p.id = p_producto_id;
+
+  if v_detalle is null then
+    raise exception 'No se encontró el producto solicitado'
+      using errcode = '22023';
+  end if;
+
+  return v_detalle;
+end;
+$$;
+
+revoke all on function public.obtener_detalle_producto_inventario(bigint) from public, anon, authenticated;
+grant execute on function public.obtener_detalle_producto_inventario(bigint) to authenticated;
 
 -- La cuenta debe existir en Supabase Dashboard > Authentication > Users.
 insert into public.administradores (usuario_id)

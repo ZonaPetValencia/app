@@ -72,9 +72,57 @@
       </div>
       <div id="inventoryAdminPanel" hidden>
         <p class="inventory-account">Sesión: <strong id="inventoryAccountEmail"></strong></p>
-        <div id="inventoryStatus" class="status-message" role="status" aria-live="polite" hidden></div>
-        <details id="productCreateDetails" class="product-create">
-          <summary>Agregar un producto con sus variantes e imágenes</summary>
+        <div class="inventory-tabs" role="tablist" aria-label="Módulos de inventario">
+          <button id="inventoryTabQuery" class="inventory-tab" type="button" role="tab" aria-selected="true" aria-controls="inventoryQueryPanel">Consultar inventario</button>
+          <button id="inventoryTabAdd" class="inventory-tab" type="button" role="tab" aria-selected="false" aria-controls="inventoryAddPanel" tabindex="-1">Agregar inventario</button>
+        </div>
+        <section id="inventoryQueryPanel" class="inventory-tab-panel" role="tabpanel" aria-labelledby="inventoryTabQuery" tabindex="0">
+          <div id="inventoryStatus" class="status-message" role="status" aria-live="polite" hidden></div>
+          <label class="inventory-search-label" for="inventoryProductSearch">Buscar producto por nombre, código, categoría, color o talla</label>
+          <input id="inventoryProductSearch" class="inventory-product-search" type="search" autocomplete="off" placeholder="Escribe para buscar productos">
+          <div id="inventoryProductResults" class="inventory-product-results" role="list" aria-label="Productos encontrados"></div>
+          <div id="inventoryLoading" class="loading-state" role="status" aria-live="polite" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Cargando inventario...</span>
+          </div>
+          <div id="inventoryProductDetailLoading" class="loading-state" role="status" aria-live="polite" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Cargando información del producto...</span>
+          </div>
+          <p id="inventoryNoProduct" class="inventory-empty-state">Busca un producto y selecciónalo para consultar su información.</p>
+          <section id="inventoryProductDetails" class="inventory-product-details" aria-live="polite" hidden>
+            <div class="inventory-product-heading">
+              <div>
+                <p class="eyebrow">DETALLE DEL PRODUCTO</p>
+                <h3 id="inventoryProductTitle"></h3>
+                <p id="inventoryProductMetadata" class="inventory-product-metadata"></p>
+              </div>
+            </div>
+            <h4 class="inventory-subtitle">Imágenes asociadas</h4>
+            <div id="inventoryProductImages" class="inventory-product-images"></div>
+            <h4 class="inventory-subtitle">Variantes, existencias y precios</h4>
+            <div class="inventory-table-wrap">
+              <table class="inventory-table">
+                <thead>
+                  <tr><th>Código</th><th>Color / talla</th><th>Existencia</th><th>Costos y precios (USD)</th><th>Ajustar existencia</th></tr>
+                </thead>
+                <tbody id="inventoryRows"></tbody>
+              </table>
+            </div>
+            <h4 class="inventory-subtitle">Movimientos de este producto (últimos 100)</h4>
+            <div class="inventory-table-wrap">
+              <table class="inventory-table">
+                <thead>
+                  <tr><th>Fecha</th><th>Código</th><th>Cambio</th><th>Motivo</th><th>Administrador</th></tr>
+                </thead>
+                <tbody id="inventoryMovementRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+        <section id="inventoryAddPanel" class="inventory-tab-panel" role="tabpanel" aria-labelledby="inventoryTabAdd" tabindex="0" hidden>
+          <div class="product-create">
+            <h3>Agregar un producto con sus variantes e imágenes</h3>
           <form id="productCreateForm">
             <div class="product-form-grid">
               <label>Nombre del producto<input id="newProductName" name="nombre" maxlength="200" required></label>
@@ -98,27 +146,7 @@
             <div id="productCreateStatus" class="status-message" role="status" aria-live="polite" hidden></div>
             <button id="productCreateSubmit" class="add-to-cart product-create-submit" type="submit">Crear producto</button>
           </form>
-        </details>
-        <div id="inventoryLoading" class="loading-state" role="status" aria-live="polite" hidden>
-          <span class="spinner" aria-hidden="true"></span>
-          <span>Cargando inventario...</span>
-        </div>
-        <div class="inventory-table-wrap">
-          <table class="inventory-table">
-            <thead>
-              <tr><th>Producto / variante</th><th>Código</th><th>Existencia</th><th>Ajustar</th></tr>
-            </thead>
-            <tbody id="inventoryRows"></tbody>
-          </table>
-        </div>
-        <h3 class="inventory-subtitle">Movimientos recientes</h3>
-        <div class="inventory-table-wrap">
-          <table class="inventory-table">
-            <thead>
-              <tr><th>Fecha</th><th>Producto / código</th><th>Cambio</th><th>Motivo</th><th>Administrador</th></tr>
-            </thead>
-            <tbody id="inventoryMovementRows"></tbody>
-          </table>
+          </div>
         </div>
       </div>
     </section>

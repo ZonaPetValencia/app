@@ -20,7 +20,19 @@
     inventoryAdminPanel: document.getElementById("inventoryAdminPanel"),
     inventoryAccountEmail: document.getElementById("inventoryAccountEmail"),
     inventoryStatus: document.getElementById("inventoryStatus"),
+    inventoryTabQuery: document.getElementById("inventoryTabQuery"),
+    inventoryTabAdd: document.getElementById("inventoryTabAdd"),
+    inventoryQueryPanel: document.getElementById("inventoryQueryPanel"),
+    inventoryAddPanel: document.getElementById("inventoryAddPanel"),
     inventoryLoading: document.getElementById("inventoryLoading"),
+    inventoryProductSearch: document.getElementById("inventoryProductSearch"),
+    inventoryProductResults: document.getElementById("inventoryProductResults"),
+    inventoryProductDetailLoading: document.getElementById("inventoryProductDetailLoading"),
+    inventoryNoProduct: document.getElementById("inventoryNoProduct"),
+    inventoryProductDetails: document.getElementById("inventoryProductDetails"),
+    inventoryProductTitle: document.getElementById("inventoryProductTitle"),
+    inventoryProductMetadata: document.getElementById("inventoryProductMetadata"),
+    inventoryProductImages: document.getElementById("inventoryProductImages"),
     inventoryRows: document.getElementById("inventoryRows"),
     inventoryMovementRows: document.getElementById("inventoryMovementRows"),
     productCreateForm: document.getElementById("productCreateForm"),
@@ -53,7 +65,17 @@
     ["precio_bcv_usd", "Venta"],
     ["precio_mayor_usd", "Venta al mayor"]
   ];
+  const inventoryMoneyFields = [
+    ["costo_usd", "Costo"],
+    ["envio_importacion_usd", "Envío de importación"],
+    ["precio_bcv_usd", "Venta BCV"],
+    ["precio_divisa_usd", "Venta en divisas"],
+    ["precio_mayor_usd", "Venta al mayor"],
+    ["comision_ml_usd", "Comisión ML"],
+    ["envio_ml_usd", "Envío ML"]
+  ];
   let catalog = { categories: [], products: [], variants: [], images: [] };
+  let inventoryData = { categorias: [], productos: [], variantes_producto: [] };
   let productsById = new Map();
   let variantsBySku = new Map();
   let selectedVariants = new Map();
@@ -61,6 +83,8 @@
   let toastTimer;
   let inventoryVisible = false;
   let productVariantSequence = 0;
+  let selectedInventoryProductId = null;
+  let inventoryDetailRequest = 0;
 
   function readCart() {
     try {
@@ -557,7 +581,7 @@
   function renderProductCategories(categories) {
     const selectedCategory = elements.productCategory.value;
     elements.productCategory.replaceChildren(new Option("Selecciona una categoría", ""));
-    categories.forEach(category => {
+    categories.filter(category => isTrue(category.activo)).forEach(category => {
       elements.productCategory.append(new Option(category.nombre, String(category.id)));
     });
     elements.productCategory.append(new Option("Agregar categoría nueva...", "__nueva__"));
@@ -619,14 +643,19 @@
     elements.productImageGroups.replaceChildren(fragment);
   }
 
-  function renderInventoryRows(variants, products) {
-    const productsById = new Map(products.map(product => [String(product.id), product]));
+  function formatInventoryMoney(value) {
+    return value === null || value === undefined || String(value).trim() === ""
+      ? "—"
+      : formatPrice(value);
+  }
+
+  function renderInventoryRows(variants) {
     elements.inventoryRows.replaceChildren();
 
     if (!variants.length) {
       const row = element("tr");
-      const empty = element("td", "inventory-empty", "No hay variantes activas para mostrar.");
-      empty.colSpan = 4;
+      const empty = element("td", "inventory-empty", "Este producto no tiene variantes.");
+      empty.colSpan = 5;
       row.append(empty);
       elements.inventoryRows.append(row);
       return;
@@ -635,72 +664,94 @@
     const fragment = document.createDocumentFragment();
     variants.forEach(variant => {
       const row = element("tr");
-      const productCell = element("td");
-      const product = productsById.get(String(variant.producto_id));
-      productCell.append(element("strong", "", product ? product.nombre : "Producto no encontrado"));
-      productCell.append(element(
-        "span",
-        "inventory-variant-details",
-        [variant.color, variant.talla].filter(Boolean).join(" · ") || "Variante"
-      ));
-
-      const skuCell = element("td", "", variant.sku || "—");
+      const codeCell = element("td", "", variant.sku || "—");
+      const variantCell = element("td");
+      variantCell.append(element("strong", "", variant.color || "Sin color"));
+      variantCell.append(element("span", "inventory-variant-details", `Talla: ${variant.talla || "Sin talla"}`));
+      if (!isTrue(variant.activo)) {
+        variantCell.append(element("span", "inventory-variant-inactive", "Variante inactiva"));
+      }
       const stock = Number(variant.stock);
       const stockCell = element("td", "inventory-stock", Number.isFinite(stock) ? String(stock) : "—");
+      const pricesCell = element("td");
+      const prices = element("dl", "inventory-price-list");
+      inventoryMoneyFields.forEach(([field, label]) => {
+        prices.append(element("dt", "", label), element("dd", "", formatInventoryMoney(variant[field])));
+      });
+      pricesCell.append(prices);
       const adjustCell = element("td");
-      const form = element("form", "inventory-adjustment");
-      const operation = element("select");
-      operation.setAttribute("aria-label", `Tipo de ajuste para ${variant.sku}`);
-      operation.append(new Option("Agregar", "add"), new Option("Retirar", "remove"));
-      const quantity = element("input");
-      quantity.type = "number";
-      quantity.min = "1";
-      quantity.step = "1";
-      quantity.required = true;
-      quantity.value = "1";
-      quantity.setAttribute("aria-label", `Cantidad para el código ${variant.sku}`);
-      const reason = element("input");
-      reason.type = "text";
-      reason.maxLength = 200;
-      reason.required = true;
-      reason.placeholder = "Motivo";
-      reason.setAttribute("aria-label", `Motivo del ajuste para ${variant.sku}`);
-      const submit = element("button", "", "Aplicar");
-      submit.type = "submit";
-      form.addEventListener("submit", async event => {
-        event.preventDefault();
-        const amount = Number(quantity.value);
-        if (!Number.isSafeInteger(amount) || amount <= 0) {
-          showInventoryMessage(elements.inventoryStatus, "La cantidad debe ser un entero positivo.", true);
-          return;
-        }
+      if (isTrue(variant.activo)) {
+        const form = element("form", "inventory-adjustment");
+        const operation = element("select");
+        operation.setAttribute("aria-label", `Tipo de ajuste para el código ${variant.sku}`);
+        operation.append(new Option("Agregar", "add"), new Option("Retirar", "remove"));
+        const quantity = element("input");
+        quantity.type = "number";
+        quantity.min = "1";
+        quantity.step = "1";
+        quantity.required = true;
+        quantity.value = "1";
+        quantity.setAttribute("aria-label", `Cantidad para el código ${variant.sku}`);
+        const reason = element("input");
+        reason.type = "text";
+        reason.maxLength = 200;
+        reason.required = true;
+        reason.placeholder = "Motivo";
+        reason.setAttribute("aria-label", `Motivo del ajuste para el código ${variant.sku}`);
+        const submit = element("button", "", "Aplicar");
+        submit.type = "submit";
+        form.addEventListener("submit", async event => {
+          event.preventDefault();
+          const amount = Number(quantity.value);
+          if (!Number.isSafeInteger(amount) || amount <= 0) {
+            showInventoryMessage(elements.inventoryStatus, "La cantidad debe ser un entero positivo.", true);
+            return;
+          }
 
-        submit.disabled = true;
-        showInventoryMessage(elements.inventoryStatus, "", false);
-        try {
-          const change = operation.value === "remove" ? -amount : amount;
-          const newStock = await window.ZonaPetDB.ajustarStock(variant.id, change, reason.value);
+          submit.disabled = true;
+          showInventoryMessage(elements.inventoryStatus, "", false);
+          let newStock;
+          try {
+            const change = operation.value === "remove" ? -amount : amount;
+            newStock = await window.ZonaPetDB.ajustarStock(variant.id, change, reason.value);
+          } catch (error) {
+            console.error("Error al ajustar el inventario:", error);
+            showInventoryMessage(elements.inventoryStatus, error.message, true);
+            submit.disabled = false;
+            return;
+          }
+
+          variant.stock = newStock;
+          stockCell.textContent = String(newStock);
           const catalogVariant = catalog.variants.find(item => String(item.id) === String(variant.id));
           if (catalogVariant) catalogVariant.stock = newStock;
           reconcileCart();
           renderProducts();
           renderCart();
-          await loadInventory();
-          showInventoryMessage(
-            elements.inventoryStatus,
-            `Ajuste guardado. Existencia actual del código ${variant.sku}: ${newStock}.`,
-            false
-          );
-        } catch (error) {
-          console.error("Error al ajustar el inventario:", error);
-          showInventoryMessage(elements.inventoryStatus, error.message, true);
-          submit.disabled = false;
-        }
-      });
+          try {
+            await loadInventory();
+            showInventoryMessage(
+              elements.inventoryStatus,
+              `Ajuste guardado. Existencia actual del código ${variant.sku}: ${newStock}.`,
+              false
+            );
+          } catch (error) {
+            console.error("El ajuste se guardó, pero no se pudo actualizar la consulta:", error);
+            showInventoryMessage(
+              elements.inventoryStatus,
+              `Ajuste guardado con existencia ${newStock}, pero no se pudo actualizar toda la consulta: ${error.message}`,
+              true
+            );
+            submit.disabled = false;
+          }
+        });
 
-      form.append(operation, quantity, reason, submit);
-      adjustCell.append(form);
-      row.append(productCell, skuCell, stockCell, adjustCell);
+        form.append(operation, quantity, reason, submit);
+        adjustCell.append(form);
+      } else {
+        adjustCell.append(element("span", "inventory-variant-inactive", "No se puede ajustar una variante inactiva."));
+      }
+      row.append(codeCell, variantCell, stockCell, pricesCell, adjustCell);
       fragment.append(row);
     });
     elements.inventoryRows.append(fragment);
@@ -710,7 +761,7 @@
     elements.inventoryMovementRows.replaceChildren();
     if (!movements.length) {
       const row = element("tr");
-      const empty = element("td", "inventory-empty", "Todavía no hay movimientos de inventario.");
+      const empty = element("td", "inventory-empty", "Este producto todavía no tiene movimientos registrados.");
       empty.colSpan = 5;
       row.append(empty);
       elements.inventoryMovementRows.append(row);
@@ -726,12 +777,9 @@
         : new Intl.DateTimeFormat("es-VE", { dateStyle: "short", timeStyle: "short" }).format(timestamp);
       const change = Number(movement.cantidad_cambio);
       const changeText = Number.isFinite(change) && change > 0 ? `+${change}` : String(movement.cantidad_cambio);
-      const product = element("td");
-      product.append(element("strong", "", movement.producto_nombre || "Producto"));
-      product.append(element("span", "inventory-variant-details", movement.sku || "—"));
       row.append(
         element("td", "", date),
-        product,
+        element("td", "", movement.sku || "—"),
         element("td", "", `${changeText} (saldo: ${movement.cantidad_nueva})`),
         element("td", "", movement.motivo || "—"),
         element("td", "", movement.correo_administrador || "—")
@@ -739,6 +787,129 @@
       fragment.append(row);
     });
     elements.inventoryMovementRows.append(fragment);
+  }
+
+  function renderInventoryProductImages(images) {
+    elements.inventoryProductImages.replaceChildren();
+    if (!images.length) {
+      elements.inventoryProductImages.append(element("p", "inventory-empty-state", "Este producto no tiene imágenes asociadas."));
+      return;
+    }
+
+    images.forEach(image => {
+      const card = element("figure", "inventory-product-image");
+      const imageUrl = safeImageUrl(image.url_imagen);
+      if (imageUrl) {
+        const photo = element("img");
+        photo.src = imageUrl;
+        photo.alt = `Imagen de ${image.color || "producto"}${isTrue(image.es_principal) ? ", principal" : ""}`;
+        photo.loading = "lazy";
+        card.append(photo);
+      } else {
+        card.append(imagePlaceholder());
+      }
+      const description = [image.color || "Sin color", isTrue(image.es_principal) ? "Principal" : ""]
+        .filter(Boolean)
+        .join(" · ");
+      card.append(element("figcaption", "", description));
+      elements.inventoryProductImages.append(card);
+    });
+  }
+
+  function renderInventoryProductDetail(detail) {
+    const product = detail.producto;
+    const variants = Array.isArray(detail.variantes) ? detail.variantes : [];
+    const images = Array.isArray(detail.imagenes) ? detail.imagenes : [];
+    const movements = Array.isArray(detail.movimientos) ? detail.movimientos : [];
+    const category = product.categoria_nombre || "Sin categoría";
+    const state = isTrue(product.activo) ? "Activo" : "Inactivo";
+    const publication = isTrue(product.en_catalogo) ? "Publicado" : "No publicado";
+
+    elements.inventoryProductTitle.textContent = product.nombre || "Producto";
+    elements.inventoryProductMetadata.textContent =
+      `ID: ${product.id} · Código: ${product.sku_base || variants[0] && variants[0].sku || "—"} · ${category} · ${state} · ${publication}`;
+    elements.inventoryProductDetails.dataset.productId = String(product.id);
+    renderInventoryProductImages(images);
+    renderInventoryRows(variants);
+    renderInventoryMovements(movements);
+    elements.inventoryNoProduct.hidden = true;
+    elements.inventoryProductDetails.hidden = false;
+  }
+
+  function renderInventoryProductResults() {
+    const query = normalize(elements.inventoryProductSearch.value.trim());
+    elements.inventoryProductResults.replaceChildren();
+    if (!query) return;
+
+    const categoriesById = new Map(inventoryData.categorias.map(category => [String(category.id), category]));
+    const variantsByProduct = new Map();
+    inventoryData.variantes_producto.forEach(variant => {
+      const productId = String(variant.producto_id);
+      if (!variantsByProduct.has(productId)) variantsByProduct.set(productId, []);
+      variantsByProduct.get(productId).push(variant);
+    });
+    const matches = inventoryData.productos.filter(product => {
+      const category = categoriesById.get(String(product.categoria_id));
+      const variants = variantsByProduct.get(String(product.id)) || [];
+      const searchable = normalize([
+        product.nombre,
+        product.sku_base,
+        category && category.nombre,
+        ...variants.map(variant => `${variant.sku} ${variant.color} ${variant.talla}`)
+      ].join(" "));
+      return searchable.includes(query);
+    });
+
+    if (!matches.length) {
+      elements.inventoryProductResults.append(element("p", "inventory-empty-state", "No se encontraron productos."));
+      return;
+    }
+
+    const limit = 30;
+    matches.slice(0, limit).forEach(product => {
+      const category = categoriesById.get(String(product.categoria_id));
+      const variants = variantsByProduct.get(String(product.id)) || [];
+      const button = element(
+        "button",
+        "inventory-product-result",
+        `${product.nombre} · ${product.sku_base || variants[0] && variants[0].sku || "Sin código"} · ${category ? category.nombre : "Sin categoría"} · ${variants.length} ${variants.length === 1 ? "variante" : "variantes"}`
+      );
+      button.type = "button";
+      button.setAttribute("role", "listitem");
+      button.setAttribute("aria-pressed", String(String(product.id) === selectedInventoryProductId));
+      button.addEventListener("click", () => selectInventoryProduct(product.id));
+      elements.inventoryProductResults.append(button);
+    });
+    if (matches.length > limit) {
+      elements.inventoryProductResults.append(
+        element("p", "inventory-search-count", `Mostrando ${limit} de ${matches.length}. Escribe más para afinar la búsqueda.`)
+      );
+    }
+  }
+
+  async function selectInventoryProduct(productId) {
+    selectedInventoryProductId = String(productId);
+    const requestId = ++inventoryDetailRequest;
+    elements.inventoryProductDetails.hidden = true;
+    elements.inventoryNoProduct.hidden = true;
+    elements.inventoryProductDetailLoading.hidden = false;
+    showInventoryMessage(elements.inventoryStatus, "", false);
+    renderInventoryProductResults();
+    try {
+      const detail = await window.ZonaPetDB.obtenerDetalleProducto(selectedInventoryProductId);
+      if (requestId !== inventoryDetailRequest) return;
+      renderInventoryProductDetail(detail);
+    } catch (error) {
+      if (requestId !== inventoryDetailRequest) return;
+      console.error("Error al consultar el producto:", error);
+      showInventoryMessage(elements.inventoryStatus, error.message, true);
+      elements.inventoryNoProduct.textContent = "No se pudo cargar el detalle del producto.";
+      elements.inventoryNoProduct.hidden = false;
+    } finally {
+      if (requestId === inventoryDetailRequest) {
+        elements.inventoryProductDetailLoading.hidden = true;
+      }
+    }
   }
 
   async function convertProductImageToWebp(file) {
@@ -933,15 +1104,36 @@
     elements.inventoryLoading.hidden = false;
     showInventoryMessage(elements.inventoryStatus, "", false);
     try {
-      const [inventory, movements] = await Promise.all([
-        window.ZonaPetDB.obtenerInventario(),
-        window.ZonaPetDB.obtenerMovimientosInventario()
-      ]);
+      const inventory = await window.ZonaPetDB.obtenerInventario();
+      inventoryData = inventory;
       renderProductCategories(inventory.categorias);
-      renderInventoryRows(inventory.variantes_producto, inventory.productos);
-      renderInventoryMovements(movements);
+      renderInventoryProductResults();
+      if (
+        selectedInventoryProductId &&
+        inventory.productos.some(product => String(product.id) === selectedInventoryProductId)
+      ) {
+        await selectInventoryProduct(selectedInventoryProductId);
+      } else {
+        selectedInventoryProductId = null;
+        elements.inventoryProductDetails.hidden = true;
+        elements.inventoryNoProduct.textContent = "Busca un producto y selecciónalo para consultar su información.";
+        elements.inventoryNoProduct.hidden = false;
+      }
     } finally {
       elements.inventoryLoading.hidden = true;
+    }
+  }
+
+  function activateInventoryTab(tabName, focusTab) {
+    const showQuery = tabName === "query";
+    elements.inventoryTabQuery.setAttribute("aria-selected", String(showQuery));
+    elements.inventoryTabQuery.tabIndex = showQuery ? 0 : -1;
+    elements.inventoryTabAdd.setAttribute("aria-selected", String(!showQuery));
+    elements.inventoryTabAdd.tabIndex = showQuery ? -1 : 0;
+    elements.inventoryQueryPanel.hidden = !showQuery;
+    elements.inventoryAddPanel.hidden = showQuery;
+    if (focusTab) {
+      (showQuery ? elements.inventoryTabQuery : elements.inventoryTabAdd).focus();
     }
   }
 
@@ -950,6 +1142,14 @@
     elements.inventoryAdminPanel.hidden = true;
     elements.inventorySignOut.hidden = true;
     elements.inventoryAccountEmail.textContent = "";
+    selectedInventoryProductId = null;
+    inventoryDetailRequest += 1;
+    elements.inventoryProductDetails.hidden = true;
+    elements.inventoryProductDetailLoading.hidden = true;
+    elements.inventoryProductResults.replaceChildren();
+    elements.inventoryProductSearch.value = "";
+    inventoryData = { categorias: [], productos: [], variantes_producto: [] };
+    activateInventoryTab("query", false);
   }
 
   async function refreshInventoryAccess() {
@@ -1043,6 +1243,18 @@
       elements.inventorySignOut.disabled = false;
     }
   });
+
+  elements.inventoryTabQuery.addEventListener("click", () => activateInventoryTab("query", false));
+  elements.inventoryTabAdd.addEventListener("click", () => activateInventoryTab("add", false));
+  [elements.inventoryTabQuery, elements.inventoryTabAdd].forEach(tab => {
+    tab.addEventListener("keydown", event => {
+      if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        activateInventoryTab(tab === elements.inventoryTabQuery ? "add" : "query", true);
+      }
+    });
+  });
+  elements.inventoryProductSearch.addEventListener("input", renderInventoryProductResults);
 
   if (window.ZonaPetDB) {
     window.ZonaPetDB.onAuthStateChange((_event, session) => {
