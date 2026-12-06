@@ -23,6 +23,18 @@
     inventoryLoading: document.getElementById("inventoryLoading"),
     inventoryRows: document.getElementById("inventoryRows"),
     inventoryMovementRows: document.getElementById("inventoryMovementRows"),
+    productCreateForm: document.getElementById("productCreateForm"),
+    productCreateStatus: document.getElementById("productCreateStatus"),
+    productCreateSubmit: document.getElementById("productCreateSubmit"),
+    productCategory: document.getElementById("newProductCategory"),
+    productCategoryNameField: document.getElementById("newProductCategoryNameField"),
+    productCategoryName: document.getElementById("newProductCategoryName"),
+    productName: document.getElementById("newProductName"),
+    productActive: document.getElementById("newProductActive"),
+    productPublished: document.getElementById("newProductPublished"),
+    productVariantRows: document.getElementById("productVariantRows"),
+    addProductVariant: document.getElementById("addProductVariant"),
+    productImageGroups: document.getElementById("productImageGroups"),
     shopLayout: document.querySelector(".shop-layout"),
     loadingState: document.getElementById("loadingState"),
     productGrid: document.getElementById("productGrid"),
@@ -36,6 +48,11 @@
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   });
+  const productMoneyFields = [
+    ["costo_usd", "Costo"],
+    ["precio_bcv_usd", "Venta"],
+    ["precio_mayor_usd", "Venta al mayor"]
+  ];
   let catalog = { categories: [], products: [], variants: [], images: [] };
   let productsById = new Map();
   let variantsBySku = new Map();
@@ -43,6 +60,7 @@
   let cart = readCart();
   let toastTimer;
   let inventoryVisible = false;
+  let productVariantSequence = 0;
 
   function readCart() {
     try {
@@ -157,18 +175,54 @@
 
   function renderProductImage(container, product, variant) {
     container.replaceChildren();
-    const url = getImageUrl(product, variant);
-    if (!url) {
-      container.append(imagePlaceholder());
+    const color = variant ? variant.color : "";
+    const images = getProductImages(product, color)
+      .map(image => ({ ...image, safeUrl: safeImageUrl(image.url_imagen) }))
+      .filter(image => image.safeUrl);
+    container.classList.toggle("has-gallery", images.length > 1);
+    const frame = element("div", "product-image-frame");
+    if (!images.length) {
+      frame.append(imagePlaceholder());
+      container.append(frame);
       return;
     }
 
-    const image = element("img", "product-image");
-    image.src = url;
-    image.alt = `${product.nombre}${variant && variant.color ? `, color ${variant.color}` : ""}`;
-    image.loading = "lazy";
-    image.addEventListener("error", () => container.replaceChildren(imagePlaceholder()), { once: true });
-    container.append(image);
+    const alt = `${product.nombre}${color ? `, color ${color}` : ""}`;
+    const mainImage = element("img", "product-image");
+    const showImage = (image, selectedButton) => {
+      if (!frame.contains(mainImage)) frame.replaceChildren(mainImage);
+      mainImage.src = image.safeUrl;
+      mainImage.alt = alt;
+      if (selectedButton) {
+        container.querySelectorAll(".product-image-thumbnail").forEach(button => {
+          const selected = button === selectedButton;
+          button.setAttribute("aria-pressed", String(selected));
+        });
+      }
+    };
+    mainImage.loading = "lazy";
+    mainImage.addEventListener("error", () => frame.replaceChildren(imagePlaceholder()), { once: true });
+    frame.append(mainImage);
+    showImage(images[0], null);
+    container.append(frame);
+
+    if (images.length > 1) {
+      const thumbnails = element("div", "product-image-thumbnails");
+      images.forEach((image, index) => {
+        const button = element("button", "product-image-thumbnail");
+        const thumbnail = element("img");
+        button.type = "button";
+        button.setAttribute("aria-label", `Ver imagen ${index + 1} de ${images.length} de ${product.nombre}`);
+        button.setAttribute("aria-pressed", String(index === 0));
+        thumbnail.src = image.safeUrl;
+        thumbnail.alt = "";
+        thumbnail.loading = "lazy";
+        button.append(thumbnail);
+        button.addEventListener("click", () => showImage(image, button));
+        thumbnails.append(button);
+      });
+      container.append(thumbnails);
+    }
   }
 
   function createProductCard(product) {
@@ -438,6 +492,133 @@
     container.className = isError ? "status-message status-error" : "status-message";
   }
 
+  function createProductVariantField(index, fieldName, labelText, type, required) {
+    const label = element("label", "product-form-field", labelText);
+    const input = element("input");
+    input.id = `product-variant-${index}-${fieldName}`;
+    input.name = fieldName;
+    input.type = type;
+    input.required = required;
+    if (type === "number") {
+      input.min = "0";
+      input.step = fieldName === "stock" ? "1" : "0.01";
+      if (fieldName === "stock") input.value = "0";
+    }
+    if (fieldName === "sku") {
+      input.maxLength = 120;
+      input.autocomplete = "off";
+    }
+    label.htmlFor = input.id;
+    label.append(input);
+    return label;
+  }
+
+  function getProductVariantRows() {
+    return Array.from(elements.productVariantRows.querySelectorAll(".product-variant-row"));
+  }
+
+  function updateProductVariantRemoveButtons() {
+    const rows = getProductVariantRows();
+    rows.forEach(row => {
+      row.querySelector(".remove-product-variant").disabled = rows.length === 1;
+    });
+  }
+
+  function createProductVariantRow() {
+    productVariantSequence += 1;
+    const index = productVariantSequence;
+    const fieldset = element("fieldset", "product-variant-row");
+    const legend = element("legend", "", `Variante ${index}`);
+    const remove = element("button", "remove-product-variant", "Quitar variante");
+    const fields = element("div", "product-variant-fields");
+    const sku = createProductVariantField(index, "sku", "Código", "text", true);
+    const color = createProductVariantField(index, "color", "Color (opcional)", "text", false);
+    const size = createProductVariantField(index, "talla", "Talla (opcional)", "text", false);
+    const stock = createProductVariantField(index, "stock", "Existencia inicial", "number", true);
+
+    remove.type = "button";
+    remove.addEventListener("click", () => {
+      if (getProductVariantRows().length <= 1) return;
+      fieldset.remove();
+      updateProductVariantRemoveButtons();
+      renderProductImageGroups();
+    });
+    color.querySelector("input").addEventListener("input", renderProductImageGroups);
+    fields.append(sku, color, size, stock);
+    productMoneyFields.forEach(([name, label]) => {
+      fields.append(createProductVariantField(index, name, `${label} (USD)`, "number", true));
+    });
+    fieldset.append(legend, remove, fields);
+    elements.productVariantRows.append(fieldset);
+    updateProductVariantRemoveButtons();
+    renderProductImageGroups();
+  }
+
+  function renderProductCategories(categories) {
+    const selectedCategory = elements.productCategory.value;
+    elements.productCategory.replaceChildren(new Option("Selecciona una categoría", ""));
+    categories.forEach(category => {
+      elements.productCategory.append(new Option(category.nombre, String(category.id)));
+    });
+    elements.productCategory.append(new Option("Agregar categoría nueva...", "__nueva__"));
+    if (categories.some(category => String(category.id) === selectedCategory)) {
+      elements.productCategory.value = selectedCategory;
+    } else if (selectedCategory === "__nueva__") {
+      elements.productCategory.value = selectedCategory;
+    }
+    updateNewCategoryField();
+  }
+
+  function updateNewCategoryField() {
+    const isNewCategory = elements.productCategory.value === "__nueva__";
+    elements.productCategoryNameField.hidden = !isNewCategory;
+    elements.productCategoryName.required = isNewCategory;
+    if (!isNewCategory) elements.productCategoryName.value = "";
+  }
+
+  function renderProductImageGroups() {
+    const colors = new Map();
+    getProductVariantRows().forEach(row => {
+      const color = row.querySelector('[name="color"]').value.trim();
+      const key = normalize(color);
+      if (!colors.has(key)) colors.set(key, color);
+    });
+    if (!colors.size) colors.set("", "");
+
+    const existing = new Map(
+      Array.from(elements.productImageGroups.querySelectorAll(".product-image-group"))
+        .map(group => [group.dataset.colorKey, group])
+    );
+    const fragment = document.createDocumentFragment();
+    let groupSequence = 0;
+    colors.forEach((color, key) => {
+      groupSequence += 1;
+      let group = existing.get(key);
+      if (!group) {
+        group = element("div", "product-image-group");
+        group.dataset.colorKey = key;
+        group.dataset.color = color;
+        const label = element("label", "product-form-field");
+        const title = element("span", "", `Imágenes para ${color || "sin color"}`);
+        const input = element("input");
+        input.id = `product-images-${productVariantSequence}-${groupSequence}`;
+        input.type = "file";
+        input.accept = "image/jpeg,image/png,image/webp";
+        input.multiple = true;
+        input.required = true;
+        input.setAttribute("aria-label", title.textContent);
+        label.append(title, input);
+        group.append(label);
+      } else {
+        group.dataset.color = color;
+        group.querySelector("span").textContent = `Imágenes para ${color || "sin color"}`;
+        group.querySelector("input").setAttribute("aria-label", `Imágenes para ${color || "sin color"}`);
+      }
+      fragment.append(group);
+    });
+    elements.productImageGroups.replaceChildren(fragment);
+  }
+
   function renderInventoryRows(variants, products) {
     const productsById = new Map(products.map(product => [String(product.id), product]));
     elements.inventoryRows.replaceChildren();
@@ -477,7 +658,7 @@
       quantity.step = "1";
       quantity.required = true;
       quantity.value = "1";
-      quantity.setAttribute("aria-label", `Cantidad para ${variant.sku}`);
+      quantity.setAttribute("aria-label", `Cantidad para el código ${variant.sku}`);
       const reason = element("input");
       reason.type = "text";
       reason.maxLength = 200;
@@ -507,7 +688,7 @@
           await loadInventory();
           showInventoryMessage(
             elements.inventoryStatus,
-            `Ajuste guardado. Existencia actual de ${variant.sku}: ${newStock}.`,
+            `Ajuste guardado. Existencia actual del código ${variant.sku}: ${newStock}.`,
             false
           );
         } catch (error) {
@@ -560,6 +741,194 @@
     elements.inventoryMovementRows.append(fragment);
   }
 
+  async function convertProductImageToWebp(file) {
+    const acceptedTypes = ["image/jpeg", "image/png", "image/webp"];
+    if (!acceptedTypes.includes(file.type)) {
+      throw new Error(`${file.name}: usa una imagen JPG, PNG o WebP.`);
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      throw new Error(`${file.name}: el tamaño máximo antes de comprimir es 12 MB.`);
+    }
+    if (typeof window.createImageBitmap !== "function") {
+      throw new Error("Este navegador no permite convertir imágenes a WebP.");
+    }
+
+    let bitmap;
+    try {
+      bitmap = await window.createImageBitmap(file);
+    } catch (error) {
+      throw new Error(`No se pudo leer ${file.name} como imagen.`);
+    }
+
+    const canvas = document.createElement("canvas");
+    try {
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("No se pudo preparar la conversión de imagen.");
+      context.drawImage(bitmap, 0, 0);
+      const webp = await new Promise(resolve => canvas.toBlob(resolve, "image/webp", 0.92));
+      if (!webp || webp.type !== "image/webp") {
+        throw new Error(`No se pudo convertir ${file.name} a WebP.`);
+      }
+      return webp;
+    } finally {
+      bitmap.close();
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
+  function collectNewProductData() {
+    const variants = getProductVariantRows().map(row => {
+      const variant = {
+        sku: row.querySelector('[name="sku"]').value.trim(),
+        color: row.querySelector('[name="color"]').value.trim(),
+        talla: row.querySelector('[name="talla"]').value.trim(),
+        stock: Number(row.querySelector('[name="stock"]').value)
+      };
+      if (!Number.isSafeInteger(variant.stock) || variant.stock < 0) {
+        throw new Error("La existencia inicial debe ser un entero igual o mayor que cero.");
+      }
+      productMoneyFields.forEach(([name]) => {
+        const amount = Number(row.querySelector(`[name="${name}"]`).value);
+        if (!Number.isFinite(amount) || amount < 0) {
+          throw new Error(`${name} debe ser un importe válido en USD.`);
+        }
+        variant[name] = amount;
+      });
+      return variant;
+    });
+
+    return {
+      product: {
+        nombre: elements.productName.value.trim(),
+        categoria_id: elements.productCategory.value === "__nueva__" ? "" : elements.productCategory.value,
+        categoria_nueva: elements.productCategory.value === "__nueva__"
+          ? elements.productCategoryName.value.trim()
+          : "",
+        en_catalogo: elements.productPublished.checked,
+        activo: elements.productActive.checked
+      },
+      variants
+    };
+  }
+
+  function getNewProductImageFiles() {
+    const images = [];
+    Array.from(elements.productImageGroups.querySelectorAll(".product-image-group")).forEach(group => {
+      const color = group.dataset.color || "";
+      Array.from(group.querySelector("input").files).forEach((file, index) => {
+        images.push({
+          color,
+          file,
+          es_principal: index === 0,
+          orden: index + 1
+        });
+      });
+    });
+    return images;
+  }
+
+  function createProductImageId() {
+    if (!window.crypto || typeof window.crypto.getRandomValues !== "function") {
+      throw new Error("No se pudo generar un nombre seguro para la imagen.");
+    }
+    const bytes = new Uint8Array(16);
+    window.crypto.getRandomValues(bytes);
+    return Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+  }
+
+  async function uploadNewProductImages(images, uploadedPaths) {
+    const imageRows = [];
+    const skuPath = normalize(elements.productName.value)
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "producto";
+
+    for (let index = 0; index < images.length; index += 1) {
+      const image = images[index];
+      showInventoryMessage(
+        elements.productCreateStatus,
+        `Convirtiendo y subiendo imagen ${index + 1} de ${images.length}...`,
+        false
+      );
+      const webp = await convertProductImageToWebp(image.file);
+      const path = `catalogo/${skuPath}/${createProductImageId()}.webp`;
+      const url = await window.ZonaPetDB.subirImagenProducto(path, webp);
+      uploadedPaths.push(path);
+      imageRows.push({
+        color: image.color || null,
+        url_imagen: url,
+        es_principal: image.es_principal,
+        orden: image.orden
+      });
+    }
+    return imageRows;
+  }
+
+  async function createProduct(event) {
+    event.preventDefault();
+    if (!elements.productCreateForm.checkValidity()) {
+      elements.productCreateForm.reportValidity();
+      return;
+    }
+
+    let formData;
+    let images;
+    try {
+      formData = collectNewProductData();
+      images = getNewProductImageFiles();
+      if (!images.length) throw new Error("Agrega al menos una imagen para cada color.");
+    } catch (error) {
+      showInventoryMessage(elements.productCreateStatus, error.message, true);
+      return;
+    }
+
+    elements.productCreateSubmit.disabled = true;
+    elements.productCreateSubmit.textContent = "Creando producto...";
+    showInventoryMessage(elements.productCreateStatus, "Preparando producto e imágenes...", false);
+    const uploadedPaths = [];
+    let productId;
+    try {
+      const imageRows = await uploadNewProductImages(images, uploadedPaths);
+      productId = await window.ZonaPetDB.crearProducto(formData.product, formData.variants, imageRows);
+    } catch (error) {
+      console.error("Error al crear el producto:", error);
+      let message = error.message;
+      if (uploadedPaths.length) {
+        try {
+          await window.ZonaPetDB.eliminarImagenesProducto(uploadedPaths);
+        } catch (cleanupError) {
+          console.error("Error al limpiar imágenes de una creación fallida:", cleanupError);
+          message += ` No se pudieron limpiar las imágenes temporales: ${cleanupError.message}`;
+        }
+      }
+      showInventoryMessage(elements.productCreateStatus, message, true);
+      elements.productCreateSubmit.disabled = false;
+      elements.productCreateSubmit.textContent = "Crear producto";
+      return;
+    }
+
+    elements.productCreateForm.reset();
+    updateNewCategoryField();
+    elements.productVariantRows.replaceChildren();
+    createProductVariantRow();
+    showInventoryMessage(elements.productCreateStatus, `Producto creado correctamente (ID ${productId}).`, false);
+    try {
+      await Promise.all([loadCatalog(), loadInventory()]);
+    } catch (error) {
+      console.error("El producto fue creado, pero no se pudo actualizar la vista:", error);
+      showInventoryMessage(
+        elements.productCreateStatus,
+        `Producto creado (ID ${productId}), pero no se pudo actualizar la vista: ${error.message}`,
+        true
+      );
+    } finally {
+      elements.productCreateSubmit.disabled = false;
+      elements.productCreateSubmit.textContent = "Crear producto";
+    }
+  }
+
   async function loadInventory() {
     elements.inventoryLoading.hidden = false;
     showInventoryMessage(elements.inventoryStatus, "", false);
@@ -568,6 +937,7 @@
         window.ZonaPetDB.obtenerInventario(),
         window.ZonaPetDB.obtenerMovimientosInventario()
       ]);
+      renderProductCategories(inventory.categorias);
       renderInventoryRows(inventory.variantes_producto, inventory.productos);
       renderInventoryMovements(movements);
     } finally {
@@ -740,7 +1110,12 @@
     renderCart();
     showToast("Carrito vaciado.");
   });
+  elements.addProductVariant.addEventListener("click", createProductVariantRow);
+  elements.productCategory.addEventListener("change", updateNewCategoryField);
 
+  elements.productCreateForm.addEventListener("submit", createProduct);
+
+  createProductVariantRow();
   renderCart();
   loadCatalog();
 })();

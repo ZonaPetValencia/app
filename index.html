@@ -73,6 +73,32 @@
       <div id="inventoryAdminPanel" hidden>
         <p class="inventory-account">Sesión: <strong id="inventoryAccountEmail"></strong></p>
         <div id="inventoryStatus" class="status-message" role="status" aria-live="polite" hidden></div>
+        <details id="productCreateDetails" class="product-create">
+          <summary>Agregar un producto con sus variantes e imágenes</summary>
+          <form id="productCreateForm">
+            <div class="product-form-grid">
+              <label>Nombre del producto<input id="newProductName" name="nombre" maxlength="200" required></label>
+              <label>Categoría<select id="newProductCategory" name="categoria_id" required><option value="">Selecciona una categoría</option></select></label>
+              <label id="newProductCategoryNameField" class="product-form-field" hidden>Nueva categoría<input id="newProductCategoryName" name="categoria_nueva" maxlength="120" autocomplete="off"></label>
+            </div>
+            <div class="product-form-options">
+              <label><input id="newProductActive" name="activo" type="checkbox" checked> Producto activo</label>
+              <label><input id="newProductPublished" name="en_catalogo" type="checkbox" checked> Publicar en el catálogo</label>
+            </div>
+            <fieldset class="product-form-fieldset">
+              <legend>Variantes</legend>
+              <div id="productVariantRows"></div>
+              <button id="addProductVariant" class="inventory-secondary-button" type="button">Agregar variante</button>
+            </fieldset>
+            <fieldset class="product-form-fieldset">
+              <legend>Galería de imágenes por color</legend>
+              <p class="product-form-help">Carga JPG, PNG o WebP de hasta 12 MB. La primera imagen de cada color será la principal. Se convierten a WebP de alta calidad (92%) conservando sus dimensiones.</p>
+              <div id="productImageGroups" class="product-image-groups"></div>
+            </fieldset>
+            <div id="productCreateStatus" class="status-message" role="status" aria-live="polite" hidden></div>
+            <button id="productCreateSubmit" class="add-to-cart product-create-submit" type="submit">Crear producto</button>
+          </form>
+        </details>
         <div id="inventoryLoading" class="loading-state" role="status" aria-live="polite" hidden>
           <span class="spinner" aria-hidden="true"></span>
           <span>Cargando inventario...</span>
@@ -80,7 +106,7 @@
         <div class="inventory-table-wrap">
           <table class="inventory-table">
             <thead>
-              <tr><th>Producto / variante</th><th>SKU</th><th>Existencia</th><th>Ajustar</th></tr>
+              <tr><th>Producto / variante</th><th>Código</th><th>Existencia</th><th>Ajustar</th></tr>
             </thead>
             <tbody id="inventoryRows"></tbody>
           </table>
@@ -89,7 +115,7 @@
         <div class="inventory-table-wrap">
           <table class="inventory-table">
             <thead>
-              <tr><th>Fecha</th><th>Producto / SKU</th><th>Cambio</th><th>Motivo</th><th>Administrador</th></tr>
+              <tr><th>Fecha</th><th>Producto / código</th><th>Cambio</th><th>Motivo</th><th>Administrador</th></tr>
             </thead>
             <tbody id="inventoryMovementRows"></tbody>
           </table>
@@ -115,7 +141,7 @@
         <div class="catalog-search">
           <i class="bi bi-search" aria-hidden="true"></i>
           <label class="visually-hidden" for="searchInput">Buscar productos</label>
-          <input id="searchInput" type="search" placeholder="Buscar producto, SKU o categoría" autocomplete="off">
+          <input id="searchInput" type="search" placeholder="Buscar producto, código o categoría" autocomplete="off">
           <button id="clearSearch" class="search-clear" type="button" aria-label="Limpiar búsqueda" hidden>
             <i class="bi bi-x-circle-fill" aria-hidden="true"></i>
           </button>

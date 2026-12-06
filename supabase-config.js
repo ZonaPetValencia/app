@@ -97,6 +97,10 @@ window.ZONAPET_CONFIG = {
         {
           nombre: "productos",
           consulta: db.from("productos").select("id,nombre")
+        },
+        {
+          nombre: "categorias",
+          consulta: db.from("categorias").select("id,nombre").eq("activo", true).order("nombre")
         }
       ];
       const resultados = await Promise.all(consultas.map(({ consulta }) => consulta));
@@ -108,6 +112,32 @@ window.ZONAPET_CONFIG = {
         datos[consultas[indice].nombre] = resultado.data || [];
       });
       return datos;
+    },
+
+    async subirImagenProducto(path, imageBlob) {
+      const { error } = await db.storage.from("productos").upload(path, imageBlob, {
+        cacheControl: "31536000",
+        contentType: "image/webp",
+        upsert: false
+      });
+      if (error) throw new Error(`No se pudo subir ${path}: ${error.message}`);
+      return db.storage.from("productos").getPublicUrl(path).data.publicUrl;
+    },
+
+    async eliminarImagenesProducto(paths) {
+      if (!paths.length) return;
+      const { error } = await db.storage.from("productos").remove(paths);
+      if (error) throw new Error(`No se pudieron limpiar las imágenes no asociadas: ${error.message}`);
+    },
+
+    async crearProducto(producto, variantes, imagenes) {
+      const { data, error } = await db.rpc("crear_producto_con_variantes", {
+        p_producto: producto,
+        p_variantes: variantes,
+        p_imagenes: imagenes
+      });
+      if (error) throw new Error(`No se pudo crear el producto: ${error.message}`);
+      return data;
     },
 
     async obtenerMovimientosInventario() {
